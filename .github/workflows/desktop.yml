@@ -20,7 +20,7 @@ jobs:
           - os: windows-2025
             arch: x64
             target: windows-x64
-          - os: macos-15  # Apple Silicon, not macos-15-intel
+          - os: macos-15  # Native Apple silicon runner
             arch: arm64
             target: macos-arm64
           - os: ubuntu-22.04
@@ -55,7 +55,7 @@ jobs:
           print(platform.platform(), machine, "Python", platform.python_version(), struct.calcsize("P") * 8, "bit")
           if (f"{os_name}-{arch}" != "${{ matrix.target }}" or sys.maxsize <= 2**32
                   or "${{ runner.arch }}".lower() != "${{ matrix.arch }}"):
-              raise SystemExit("Wrong native platform")
+              raise SystemExit("The runner and 64-bit Python must both match ${{ matrix.target }}.")
           PY
           } | tee evidence/host.txt | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -74,16 +74,16 @@ jobs:
         run: |
           python -B packaging/smoke.py dist 2>&1 | tee evidence/smoke.log | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Interact with packaged app in Chrome
-        run: |
-          python -B -m pip install --only-binary=:all: playwright==1.66.1
-          python -B packaging/smoke.py dist --browser evidence 2>&1 | tee evidence/browser.log | tee -a "$GITHUB_STEP_SUMMARY"
-
       - name: Check live USGS snapshot (non-blocking)
         continue-on-error: true
         timeout-minutes: 3
         run: |
           python -B packaging/smoke.py dist --usgs-only 2>&1 | tee evidence/usgs.log | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Interact with packaged app in Chrome
+        run: |
+          python -B -m pip install --only-binary=:all: playwright==1.66.1
+          python -B packaging/smoke.py dist --browser evidence 2>&1 | tee evidence/browser.log | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload verified binaries and SHA-256
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

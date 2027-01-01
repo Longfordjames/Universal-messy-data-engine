@@ -125,8 +125,8 @@ class WorkbenchTest(unittest.TestCase):
                 conn.close()
 
     def test_preview_all_counts_and_exports_match_cli(self):
-        raw = ('\ufeffid,内容,price\r\n' + ''.join(
-            f'{i:04d},"零件,\n测试",1.20\r\n' for i in range(103)
+        raw = ('\ufeffid,field,price\r\n' + ''.join(
+            f'{i:04d},"gear,\ntest",1.20\r\n' for i in range(103)
         )).encode()
         response = json.loads(self.request("/api/preview" + OPTIONS, raw)[0])
         self.assertEqual(len(response["rows"]), 100)
@@ -152,6 +152,19 @@ class WorkbenchTest(unittest.TestCase):
                 else:
                     rows = list(csv.DictReader(io.StringIO(result.decode("utf-8-sig"), newline="")))
                     self.assertEqual(rows, [r["data"]["dirty"] for r in records])
+
+    def test_preview_and_exports_keep_numeric_column_names_in_order(self):
+        raw = b"Customer,2025,2024,Total\nA,05,01,06\n"
+        headers = ["Customer", "2025", "2024", "Total"]
+        preview = json.loads(self.request("/api/preview" + OPTIONS, raw)[0])
+        self.assertEqual(preview["headers"], headers)
+        exported = self.request("/api/export" + OPTIONS + "&format=csv", raw)[0]
+        self.assertEqual(next(csv.reader(io.StringIO(exported.decode("utf-8-sig")))), headers)
+        record = json.loads(self.request("/api/export" + OPTIONS + "&format=jsonl", raw)[0])
+        self.assertEqual(set(record), {"case", "seed", "stage", "data"})
+        self.assertEqual(list(record["data"]["clean"]), headers)
+        self.assertEqual(list(record["data"]["dirty"]), headers)
+        self.assertEqual(record, preview["rows"][0])
 
     def test_fault_subset_and_skipped_counts(self):
         for fault in ("missing", "whitespace", "swapped"):

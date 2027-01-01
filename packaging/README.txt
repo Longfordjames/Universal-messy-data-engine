@@ -1,26 +1,50 @@
-MessyData 本地版
+Messy Data
+==========
 
-先解压整个文件夹。程序自带 Python，无需安装依赖。
+Before you open the archive, compare its SHA-256 checksum with the .sha256
+file from a source you trust. Extract the whole folder. Both the app and
+the command-line tool include Python.
 
-Windows x64    双击 MessyData.exe
-macOS 芯片为 Apple Silicon    双击 MessyData.app
-Linux x64      在解压目录打开终端，运行 ./MessyData
+Open the app
+------------
+Windows x64          Double-click MessyData.exe.
+Mac (Apple silicon)  Double-click MessyData.app.
+Linux x64            Run ./MessyData in a terminal in the extracted folder.
 
-浏览器会打开本机网页并载入 orders.csv 示例。可选择自己的 UTF-8 CSV，
-调整参数后下载 CSV 或 JSONL。JSONL 含原始数据，请妥善保存。
-只有主动选择 USGS 快照才会联网获取公开数据。上传的 CSV 在本机处理。
+Your browser opens a local page with ten sample orders. Try the demo or
+choose Open CSV to load your own UTF-8 file with a header (up to 10 MiB).
+Adjust the fault settings and choose Generate preview.
 
-用完请点击网页中的退出按钮。只关标签页可能使服务继续运行。
-误关时可从浏览器历史重新打开刚才的本机地址，再点击退出。
+Export CSV saves the generated table. To keep the original values and fault
+labels too, use the arrow beside Export CSV to select JSONL, then export.
 
-命令行也可单独使用。在解压目录打开终端，输出文件请使用新文件名。
-使用网页的「复制 CLI」可重现当前参数。Windows PowerShell 示例请将下列
-命令中的 ./messy-data 替换为 .\messy-data.exe。
+The app processes your files on this computer. It contacts the USGS
+earthquake feed only when you request a snapshot. Keep sensitive exports
+private. Changing a few values doesn't anonymize the data.
+
+To stop the local server, choose Quit, then Quit Messy Data. Closing the
+tab leaves the server running. If you closed the tab by mistake, reopen
+it from your browser history and quit the app there.
+
+Use the command line
+--------------------
+To repeat a run, choose Copy CLI in the app and paste the command into a
+terminal in the extracted folder. If you opened your own file, put a copy
+in that folder or change the input path. Use a new output filename each time.
+
+In Windows PowerShell, replace ./messy-data in these examples with .\messy-data.exe.
 
 ./messy-data --csv examples/orders.csv --seed 42 --fault-percent 50 --format csv --output dirty.csv
 ./messy-data fetch --output observations.csv
 ./messy-data --help
 
-这些测试构建未经发布者签名。macOS 包使用本机临时签名（ad hoc），未获 Apple 公证。
-系统可能拦截启动。请核对下载来源及压缩包 SHA-256，遵守系统安全提示。
-运行时组件的版权与许可见 licenses 文件夹。
+The fetch command saves the original USGS data in observations.csv. You'll
+find its source URL, retrieval time and SHA-256 checksum in observations.csv.json.
+
+Signing and licenses
+--------------------
+These builds have no publisher signature. The Mac app uses an ad hoc
+signature. Apple hasn't notarized it. Your operating system may block the
+app, so follow your organization's security guidance.
+
+The licenses folder contains copyright notices and runtime licenses.

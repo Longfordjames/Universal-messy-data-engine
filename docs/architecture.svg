@@ -1,111 +1,109 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1480" height="1136" viewBox="0 0 1480 1136" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
-  <title id="title">Universal Messy Data Engine 架构对比</title>
-  <desc id="desc">左栏为原始版本 06003db，右栏为目标流程。离线核心沿用现有用例与随机种子。青绿色标出本轮通用 CSV 和本地文件导出功能。橙色虚线是尚未实施的可选下载命令，用户也可以直接提供文件。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="934" viewBox="0 0 1400 934" xml:lang="en" role="img" aria-labelledby="title desc">
+  <title id="title">Messy Data workflows on the original main branch and app/desktop</title>
+  <desc id="desc">The original engine at 06003db ran synthetic cases and processed EPSS and SBOM files through the CLI or Python. It had no general CSV input or downloader. On app/desktop, the local web app and CLI share one offline engine for CSV files. Users can also request a USGS snapshot. Dirty CSV files test importers. Labeled JSONL files let users score a cleaning routine against the original values.</desc>
   <defs>
     <style>
-      text { font-family: "Noto Sans CJK SC","Microsoft YaHei","PingFang SC",sans-serif; fill: #16334a }
-      .title { font-size: 38px; font-weight: 700 }
-      .hdr { font-size: 26px; font-weight: 700 }
-      .lead { font-size: 22px; font-weight: 700 }
-      .body { font-size: 19px; fill: #405970 }
-      .tag { font-size: 17px; font-weight: 700; letter-spacing: 1px }
-      .mono { font-family: "DejaVu Sans Mono",monospace; font-size: 18px; fill: #314f69 }
-      .old { fill: white; stroke: #b5c7d8; stroke-width: 1.7 }
-      .new { fill: #ebfaf6; stroke: #168773; stroke-width: 2 }
-      .idea { fill: #fff7e8; stroke: #bf6811; stroke-width: 2; stroke-dasharray: 8 6 }
-      .line { stroke: #607f98; stroke-width: 2.5; fill: none; marker-end: url(#arrow) }
-      .green { fill: #066d5c }
-      .orange { fill: #9d5008 }
-      .white { fill: white }
+      text { fill: #21221f; font-family: "Segoe UI", "Helvetica Neue", Arial, "Liberation Sans", sans-serif }
+      .brand { font-weight: 700; font-size: 26px; letter-spacing: -0.8px }
+      .title { font-weight: 700; font-size: 42px; letter-spacing: -1px }
+      .heading { font-weight: 700; font-size: 29px; letter-spacing: -0.4px }
+      .label { font-weight: 700; font-size: 25px }
+      .body { fill: #4e514a; font-size: 21px }
+      .mono { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-size: 20px; fill: #5d6059 }
+      .accent { fill: #a3310d }
+      .on-ink { fill: #fff }
+      .subtle { fill: #e6e6e1 }
+      .box { fill: #f8f8f5; stroke: #dcddd7; stroke-width: 1.5 }
+      .input { fill: #fff; stroke: #cdcec7; stroke-width: 1.5 }
+      .output { fill: #fff1e9; stroke: #eec3af; stroke-width: 1.5 }
+      .arrow { stroke: #5d6059; stroke-width: 2.5; fill: none; marker-end: url(#tip) }
+      .flow { stroke: #bd3b16; stroke-width: 2.5; fill: none; marker-end: url(#active) }
     </style>
-    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#607f98"/></marker>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#5d6059"/>
+    </marker>
+    <marker id="active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#bd3b16"/>
+    </marker>
   </defs>
-  <rect width="1480" height="1136" fill="#f3f7fb"/>
-  <text x="52" y="49" class="tag green">UNIVERSAL MESSY DATA ENGINE</text>
-  <text x="50" y="107" class="title">从行业数据到可重放的脏样本</text>
-  <g class="body">
-    <rect x="816" y="85" width="26" height="21" rx="4" class="old"/>
-    <text x="853" y="103">原有路径</text>
-    <rect x="972" y="85" width="26" height="21" rx="4" class="new"/>
-    <text x="1009" y="103">本轮功能</text>
-    <rect x="1130" y="85" width="26" height="21" rx="4" class="idea"/>
-    <text x="1168" y="103">架构提案 · 尚未实施</text>
+  <rect width="1400" height="934" fill="#fff"/>
+  <rect width="1400" height="72" fill="#f8f8f5"/>
+  <path d="M0 72H1400" stroke="#dcddd7" stroke-width="1.5"/>
+  <g transform="translate(44 20)">
+    <path fill="#21221f" d="M4 2h30l-4 7H0zM4 23h30l-4 7H0z"/>
+    <path fill="#cf421c" d="M10 12.5h26l-4 7H6z"/>
   </g>
-  <!-- Both columns are in data-flow order. -->
-  <rect x="46" y="148" width="674" height="875" rx="22" fill="#e4edf5"/>
-  <rect x="760" y="148" width="674" height="875" rx="22" fill="#e4edf5"/>
+  <text x="92" y="45" class="brand">Messy Data</text>
+  <path d="M253 22V50" stroke="#cdcec7" stroke-width="1.5"/>
+  <text x="277" y="44" class="body">Architecture</text>
+  <text x="43" y="138" class="title">From source data to test files</text>
+
+  <text x="44" y="197" class="heading">Original</text>
+  <text x="488" y="195" class="mono" text-anchor="end">main · 06003db</text>
+  <text x="544" y="197" class="heading accent">app/desktop</text>
+  <text x="1356" y="195" class="body" text-anchor="end">The original cases still run from the CLI and Python.</text>
+  <path d="M44 214H488" stroke="#21221f" stroke-width="3"/>
+  <path d="M544 214H1356" stroke="#bd3b16" stroke-width="3"/>
+  <path d="M516 174V890" stroke="#dcddd7" stroke-width="1.5"/>
+
   <g text-anchor="middle">
-    <text x="383" y="196" class="hdr">升级前 · 仓库基线 06003db</text>
-    <text x="1097" y="196" class="hdr">升级后设想 · 可选采集，离线生成</text>
+    <rect x="44" y="238" width="444" height="126" rx="5" class="box"/>
+    <text x="266" y="276" class="label">Synthetic cases and local files</text>
+    <text x="266" y="311" class="body">EPSS scores and SBOM documents</text>
+    <text x="266" y="340" class="body">No general CSV input or downloader</text>
+    <path d="M266 365V404" class="arrow"/>
 
-    <rect x="74" y="229" width="294" height="117" rx="13" class="old"/>
-    <text x="221" y="266" class="lead">内置合成数据</text>
-    <text x="221" y="299" class="body">清单、响应、恢复场景</text>
-    <text x="221" y="326" class="body">无网络请求</text>
-    <rect x="398" y="229" width="294" height="117" rx="13" class="old"/>
-    <text x="545" y="266" class="lead">用户手动准备</text>
-    <text x="545" y="299" class="body">EPSS 表格 / 数据库</text>
-    <text x="545" y="326" class="body">SBOM JSON</text>
-    <path d="M221 346V389" class="line"/>
-    <path d="M545 346V389" class="line"/>
-    <rect x="74" y="394" width="618" height="95" rx="13" class="old"/>
-    <text x="383" y="430" class="lead">CLI 或 Python 调用</text>
-    <text x="383" y="464" class="body">选择用例、本地路径、种子与轮数</text>
+    <rect x="44" y="408" width="444" height="116" rx="5" class="box"/>
+    <text x="266" y="454" class="label">CLI or Python</text>
+    <text x="266" y="491" class="body">Choose a case, seed and number of runs</text>
+    <path d="M266 525V564" class="arrow"/>
 
-    <rect x="788" y="229" width="294" height="117" rx="13" class="idea"/>
-    <text x="935" y="266" class="lead orange">独立下载命令（可选）</text>
-    <text x="935" y="299" class="body">拟从 USGS 公开 CSV 开始</text>
-    <text x="935" y="326" class="body">保存文件及来源信息</text>
-    <rect x="1112" y="229" width="294" height="117" rx="13" class="old"/>
-    <text x="1259" y="266" class="lead">用户自带文件</text>
-    <text x="1259" y="299" class="body">本地行业数据</text>
-    <text x="1259" y="326" class="body">无需下载命令</text>
-    <path d="M935 346V389" class="line" stroke-dasharray="6 5"/>
-    <path d="M1259 346V389" class="line"/>
-    <rect x="788" y="394" width="618" height="95" rx="13" class="new"/>
-    <text x="1097" y="430" class="lead green">从本地文件读取 · 增加通用 CSV</text>
-    <text x="1097" y="464" class="body">兼容 EPSS 和 SBOM，仍可直接选用内置合成场景</text>
+    <rect x="44" y="568" width="444" height="146" rx="5" fill="#f2f2ee" stroke="#cdcec7" stroke-width="1.5"/>
+    <text x="266" y="613" class="label">Offline engine</text>
+    <text x="266" y="649" class="body">Generate samples in stages</text>
+    <text x="266" y="685" class="mono">cases() → run_case()</text>
+    <path d="M266 715V754" class="arrow"/>
 
-    <path d="M383 489V531" class="line"/>
-    <path d="M1097 489V531" class="line"/>
-    <g id="core">
-      <rect x="74" y="536" width="618" height="163" rx="13" fill="#173b59"/>
-      <text x="383" y="574" class="lead white">离线核心 · CLI / Python</text>
-      <text x="383" y="609" class="mono white">cases() → run_case(name, operation, seed)</text>
-      <text x="383" y="644" class="body white">feeds.py 模拟响应　·　inventories.py 生成清单</text>
-      <text x="383" y="675" class="body white">inputs.py 处理输入与标准示例，逐个返回阶段和载荷</text>
-    </g>
-    <use href="#core" x="714" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#core"/>
-    <path d="M221 699V741" class="line"/>
-    <path d="M545 699V741" class="line"/>
-    <path d="M935 699V741" class="line"/>
-    <path d="M1259 699V741" class="line"/>
+    <rect x="44" y="758" width="444" height="132" rx="5" class="box"/>
+    <text x="266" y="799" class="label">CLI output</text>
+    <text x="266" y="834" class="body">Run summary for local inputs</text>
+    <text x="266" y="863" class="body"><tspan class="mono">--emit</tspan> for synthetic samples</text>
 
-    <rect x="74" y="746" width="294" height="106" rx="13" class="old"/>
-    <text x="221" y="786" class="lead">合成样本</text>
-    <text x="221" y="822" class="body">--emit 输出 JSONL</text>
-    <rect x="398" y="746" width="294" height="106" rx="13" class="old"/>
-    <text x="545" y="786" class="lead">本地样本</text>
-    <text x="545" y="822" class="body">CLI 仅返回统计</text>
-    <path d="M221 852V894" class="line"/>
-    <path d="M545 852V894" class="line"/>
-    <rect x="74" y="899" width="618" height="95" rx="13" class="old"/>
-    <text x="383" y="935" class="lead">下游程序</text>
-    <text x="383" y="969" class="body">可读取合成输出，取本地样本需自行调用 Python</text>
+    <rect x="544" y="238" width="812" height="126" rx="5" class="input"/>
+    <path d="M950 253V278 M950 324V349" stroke="#dcddd7" stroke-width="2"/>
+    <text x="740" y="290" class="label">Local CSV</text>
+    <text x="740" y="326" class="body">Your file or the sample orders</text>
+    <text x="950" y="307" class="body">or</text>
+    <text x="1160" y="290" class="label">USGS snapshot</text>
+    <text x="1160" y="326" class="body">Optional download over HTTPS</text>
+    <path d="M950 365V385H740V404" class="flow"/>
+    <path d="M950 385H1160V404" class="flow"/>
 
-    <rect x="788" y="746" width="294" height="106" rx="13" class="old"/>
-    <text x="935" y="786" class="lead">保留原有输出</text>
-    <text x="935" y="822" class="body">统计或合成样本流</text>
-    <rect x="1112" y="746" width="294" height="106" rx="13" class="new"/>
-    <text x="1259" y="786" class="lead green">显式保存本地样本</text>
-    <text x="1259" y="822" class="body">--output 写入新 JSONL</text>
-    <path d="M935 852V894" class="line"/>
-    <path d="M1259 852V894" class="line"/>
-    <rect x="788" y="899" width="618" height="95" rx="13" class="new"/>
-    <text x="1097" y="935" class="lead green">下游程序 · 训练与回归验证</text>
-    <text x="1097" y="969" class="body">CSV 脏行交给程序，保留原行和故障标签用于评分</text>
+    <rect x="544" y="408" width="392" height="116" rx="5" class="box"/>
+    <rect x="964" y="408" width="392" height="116" rx="5" class="box"/>
+    <text x="740" y="444" class="label">Local web app</text>
+    <text x="740" y="478" class="body">Preview up to 100 rows</text>
+    <text x="740" y="505" class="body">See counts for the whole file</text>
+    <text x="1160" y="444" class="label">Command line</text>
+    <text x="1160" y="478" class="body">Reuse the app settings</text>
+    <text x="1160" y="505" class="body">or test a range of seeds</text>
+    <path d="M740 525V564" class="flow"/>
+    <path d="M1160 525V564" class="flow"/>
+
+    <rect x="544" y="568" width="812" height="146" rx="5" fill="#21221f"/>
+    <text x="950" y="613" class="heading on-ink">Shared offline engine</text>
+    <text x="950" y="649" class="body on-ink">The engine uses your seed, rate and fault choices to edit eligible rows.</text>
+    <text x="950" y="685" class="mono subtle">cases() → run_case() → write_csv_export()</text>
+    <path d="M740 714V754" class="flow"/>
+    <path d="M1160 714V754" class="flow"/>
+
+    <rect x="544" y="758" width="392" height="132" rx="5" class="output"/>
+    <rect x="964" y="758" width="392" height="132" rx="5" class="output"/>
+    <text x="740" y="799" class="label accent">Dirty CSV</text>
+    <text x="740" y="834" class="body">Test how your importer handles</text>
+    <text x="740" y="863" class="body">changed and unchanged rows.</text>
+    <text x="1160" y="799" class="label accent">Labeled JSONL</text>
+    <text x="1160" y="834" class="body">Compare cleaned values with the</text>
+    <text x="1160" y="863" class="body">originals and score each fault type.</text>
   </g>
-  <text x="54" y="1074" class="lead">架构边界</text>
-  <text x="184" y="1074" class="body">只有橙色虚线框需要另行确认。去掉该框，右栏就是本轮的本地流程。</text>
-  <text x="184" y="1109" class="body">已有文件可以反复使用。重放时固定输入文件、引擎版本、Python 版本、种子和参数。</text>
 </svg>

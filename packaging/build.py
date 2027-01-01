@@ -1,4 +1,4 @@
-"""Build GUI + CLI archives on the target OS, with no cross-compilation."""
+"""Package the desktop app and command-line tool for this computer's OS and architecture."""
 
 import argparse
 import hashlib
@@ -29,7 +29,8 @@ def native_target():
         ("Linux", "x86_64"): "linux-x64",
     }.get((platform.system(), machine))
     if not target or sys.maxsize <= 2**32:
-        raise SystemExit(f"Unsupported host: {platform.platform()} {machine} {sys.maxsize=}")
+        raise SystemExit(f"Unsupported host {platform.platform()} {machine}. "
+                         "Use 64-bit Python on Windows x64, Linux x64 or an Apple silicon Mac.")
     return target
 
 
@@ -47,10 +48,10 @@ def verify_mac(bundle, cli):
         binary = bundle / "Contents/MacOS" / GUI if path == bundle else cli
         arch = subprocess.check_output(["lipo", "-archs", binary], text=True).strip()
         if arch != "arm64":
-            raise RuntimeError(f"Expected native arm64 executable, got {arch}")
+            raise RuntimeError(f"{path.name} has architecture {arch}. Expected arm64.")
         subprocess.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", path],
                        check=True)
-        info = subprocess.check_output(["codesign", "-dv", path], stderr=subprocess.STDOUT,
+        info = subprocess.check_output(["codesign", "-dvvv", path], stderr=subprocess.STDOUT,
                                        text=True)
         if "Signature=adhoc" not in info:
             raise RuntimeError(f"Missing ad hoc signature on {path.name}")
@@ -68,7 +69,7 @@ def include_notices(folder):
             shutil.copyfile(source, licenses / "Python.txt")
             break
     else:
-        raise FileNotFoundError("Cannot locate the CPython license")
+        raise FileNotFoundError("Could not find LICENSE.txt in the Python installation.")
     for package, filename in (("PyInstaller", "COPYING.txt"), ("certifi", "LICENSE")):
         dist = distribution(package)
         source = next(f for f in dist.files if f.name == filename)
@@ -95,6 +96,7 @@ def build(target, output, temp):
     dest = temp / "frozen"
     common = [
         sys.executable, "-B", "-m", "PyInstaller", "--noupx", "--paths", ROOT,
+        "--exclude-module", "readline",  # Neither launcher runs an interactive Python shell.
         "--distpath", dest, "--runtime-hook", HERE / "trust.py",
         "--add-data", f"{certifi.where()}:.",
     ]
@@ -150,6 +152,6 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, default=Path("dist"))
     args = parser.parse_args()
     if args.target != native_target():
-        parser.error(f"Cannot build {args.target} on {native_target()}")
+        parser.error(f"This host builds {native_target()}. Run the build on {args.target}.")
     with TemporaryDirectory(prefix="desktop-") as directory:
         build(args.target, args.output.resolve(), Path(directory))

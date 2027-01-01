@@ -1,11 +1,11 @@
-"""PyInstaller runtime hook for both binaries on machines without a CA file."""
+"""Use the bundled CA file on macOS and on systems without a default CA file."""
 
 import os
 import ssl
 import sys
 
-# Keep explicit OpenSSL configuration, native stores and certificate directories.
-# On a clean Mac the build-time Python installation's cert.pem may not exist.
+# A Mac without Python may lack the cert.pem file used on the build machine.
+# Keep any explicit SSL_CERT_FILE setting.
 bundle = os.path.join(sys._MEIPASS, "cacert.pem")
 if sys.platform == "darwin" or not ssl.get_default_verify_paths().cafile:
     os.environ.setdefault("SSL_CERT_FILE", bundle)

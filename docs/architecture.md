@@ -1,41 +1,52 @@
-# 行业脏数据生成器的架构取舍
+# How the app and CLI share one engine
 
-**建议保留现有单进程生成器。唯一建议新增的架构边界，是把联网采集放在可选的独立命令里。** 本轮只在原有模块内完善本地功能。采集命令尚未实施，需另行确认。
+The browser and CLI run the same code to select rows, apply faults and write files. You can inspect an edit in the app, copy the command and reproduce it offline.
 
-![升级前后的数据来源、离线核心与训练样本交付方式](architecture.svg)
+![Original main at 06003db supported synthetic cases, EPSS and SBOM. On app/desktop, the local web app and CLI also accept CSV files or USGS snapshots. Both export dirty CSV for importer tests and labeled JSONL for scoring.](architecture.svg)
 
-左栏对应仓库基线 `06003db`。右栏去掉橙色虚线框就是现在能运行的流程。青绿色标出了本轮增加的功能和下游使用方式。训练和评分由下游程序完成。
+## What changed
 
-## 审查结果
+On the original `main` at `06003db`, the engine could read EPSS scores and SBOM documents. The CLI reported counts for local files and could print synthetic samples with `--emit`. To get individual samples from a local file, you had to call Python.
 
-| 环节 | 基线行为 | 本轮处理 |
-|---|---|---|
-| 数据来源 | [feeds.py](../messy_data/feeds.py) 模拟响应和恢复，没有联网采集。真实文件由用户准备 | 保持离线，继续接受自带文件 |
-| 行业输入 | [inputs.py](../messy_data/inputs.py) 的表格处理绑定 EPSS 列名 | 在原有注册表增加按需启用的 `inputs/csv`，允许订单、行情、设备读数等普通表格 |
-| 场景与重放 | [cases() 和 run_case()](../messy_data/__init__.py) 按用例名和种子隔离随机数。[inventories.py](../messy_data/inventories.py) 保留损坏的原始字节 | 沿用 `(stage, payload)`。隔离可变的模拟响应，防止下游修改污染后续重试 |
-| 校验时机 | EPSS 与参考文件的差异可能在调用者收到样本后才报告 | 开启参考校验时先比对全部数据，确认一致后交付已验证的页 |
-| 样本交付 | [CLI](../messy_data/__main__.py) 对本地输入只提供统计，Python 用户可自行迭代 | 显式 `--output` 才写入本地文件。临时文件在全部轮次成功后通过硬链接发布，避免覆盖已有文件 |
-| 训练标签 | 合成数据中的恢复阶段可能是新版响应，不能一概视为原始值 | CSV 在改动时记录故障类型、源记录号、原行和扰动行。保留既有场景语义 |
+An interim update added ordinary CSV input and labeled JSONL export. The independent downloader was still a proposal at that point.
 
-## 如果后续批准联网采集
+On `app/desktop`, the original cases remain available through the CLI and Python. For CSV files, you can now choose fault types in either the CLI or the local web app. Both export a table for testing importers or labeled records for scoring a cleaning routine. You can also request a USGS snapshot from either interface.
 
-1. **先支持一个来源。** 候选为 USGS 公开地震观测 CSV，用来检验网络安全领域之外的复用能力。接入前核对官方格式、使用条款、访问限制及必要的网络权限。
-2. **只负责交付快照。** 按需通过 HTTPS 获取数据，限制时间和大小，核对必需列。下载失败或内容不完整时不发布快照。记录来源 URL、获取时间、可用的发布版本、文件校验值。
-3. **通过文件衔接。** 生成命令只读取已保存的本地文件。用户可以直接提供自己的快照。源站变化、限流或离线都不应影响已经保存的数据重放。
-4. **用同一份文件验收。** 下载的文件和用户自带的相同文件，在相同版本、种子及参数下应输出字节一致的 JSONL。断网后重放应成功。获取操作不向外发送用户文件。
+## Follow a CSV through the engine
 
-没有证据表明当前需要常驻服务、数据库、队列、插件框架或模型训练平台。第二个数据源出现后，再从真实重复逻辑中提取共用代码。涉及行业语义的校验也应按实际规则逐项验证，例如价格区间或单位换算，不能仅凭列名推断。
+1. The [local app](../messy_data/app.py) saves the bytes it receives from the browser in a private temporary directory. The [CLI](../messy_data/__main__.py) reads the file at the path you supply.
+2. Both select `inputs/csv` with [`cases()` and `run_case()`](../messy_data/__init__.py). The case name and seed determine the random sequence. The engine puts the fault names in a fixed order, so listing all three in any order gives the default result.
+3. [`mix_csv()`](../messy_data/inputs.py) processes 100 records at a time. It keeps the original values and row numbers, samples eligible rows and reports any shortfall. Batches with no changes stay in source order.
+4. The app uses `csv_record()` to preview up to 100 records. It reads the rest to validate the file and count every change. Both interfaces call `write_csv_export()` to write all rows.
 
-## 哪些样本不宜直接用作训练标签
+For a [byte-for-byte comparison](desktop.md), run one CLI round with the same file, seed, rate, fault types and export format. Keep the engine and Python versions the same too.
 
-保留已有合成用例的重放结果，可以继续复现历史问题。将这些用例用于监督训练之前，有三处容易误读。
+## Local processing and network access
 
-- `recovery/epss` 的原始分数是 0.125，重试后的分数是 0.25。重试可以是更新后的数据。
-- `standards/draft7` 和 `standards/draft2020-12` 的对照数组里已有重复项。判断唯一性要根据 JSON 值本身，不能只看阶段名。
-- 现有部分 CycloneDX 场景中，损坏样本与重试样本的 BOM 前缀不同。分类程序可能只学到前缀差异。训练内容校验器时应单独控制编码条件，测试解码器时则应保留原始字节。
+The browser sends files up to 10 MiB to a server listening only on `127.0.0.1`. The server checks the Host and browser origin headers, requires a custom header on POST requests and disallows cross-origin requests. It validates the whole file before returning an export and removes temporary files when the request finishes or fails. Quitting the app stops the server.
 
-## 当前验证范围
+The CLI writes a temporary file in the destination directory. Once every round succeeds, it creates a hard link at the requested path. This protects existing files even if another process creates one during the run. Python iterators can yield earlier batches before a later input error. When you supply an EPSS reference, the engine compares the entire snapshot before returning the first page.
 
-- 仓库的 [unittest 测试](../tests/) 覆盖合成重放、阶段隔离、本地输入校验、CSV 原值配对、比例、失败清理、只读输入与二进制恢复。
-- 在当前环境中另用 FreeCAD 公制螺纹表、GDAL 两份气象编码表、Matplotlib 历史行情样例逐行核对 656 条记录。带多行注释、行宽不固定的工程线型文件被拒绝。这些外部文件没有打包进项目。
-- 100,003 条模拟电表读数按 37% 扰动，核对出 37,001 条变化。这个结果验证了行数和标签，不代表某个行业实际的脏数据分布或训练效果。
+The app's USGS button and `messy_data.fetch` both call [`fetch_usgs()`](../messy_data/fetch.py). It requests the [official 24-hour earthquake feed](https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.csv) over HTTPS without sending local data. It verifies TLS, rejects redirects, sets timeouts and limits downloads to 10 MiB. It checks UTF-8 decoding, required columns, row widths, event IDs, timestamps and numeric fields.
+
+The app lets you save the original CSV and view its source. The CLI also writes a `.json` file alongside the CSV with the source URL, UTC retrieval time and SHA-256. Use the saved CSV for replay because the feed changes throughout the day.
+
+## Verification
+
+Native CLI tests passed on GitHub Actions runners for Windows x64, macOS ARM64 and Linux x64 before and after the CLI update. The tests cover seeded replay, Unicode paths, line endings, fault selection, failed exports and download validation.
+
+Check the [Desktop workflow](../.github/workflows/desktop.yml) and the matching `evidence-…` artifact for the build and platform you plan to use.
+
+| Record | What it verifies |
+|---|---|
+| `smoke.log` | [Archive checks](../packaging/smoke.py) run the extracted binaries, compare exports, check the bundled example and stop the server. |
+| `browser.log` | [Browser tests](../packaging/browser_test.py) change settings in the packaged app and compare both downloads with the bundled CLI. |
+| `usgs.log` | The live check downloads the feed and verifies the source, timestamp and digest. This step can fail even when the overall build passes. |
+
+A separate Linux check verified a live USGS snapshot's digest and reproduced the same export offline.
+
+## Using the samples for evaluation
+
+`clean` holds the value from the input file, including any errors already present. For training, split by source file or business entity before adding faults. That keeps variants of the same record out of the validation set if the original is in the training set.
+
+Check what each synthetic stage represents before using it as a label. In `recovery/epss`, a [retry](../messy_data/feeds.py) can contain an updated score. The control arrays in `standards/draft7` and `standards/draft2020-12` can already contain duplicates. Some [CycloneDX samples](../messy_data/inventories.py) have a different byte order mark from the retry.

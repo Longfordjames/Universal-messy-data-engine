@@ -1,4 +1,4 @@
-"""Verify and execute the shipped archive in a fresh directory outside the checkout."""
+"""Verify the archive, then test both programs in a fresh temporary folder."""
 
 import argparse
 import csv
@@ -10,9 +10,9 @@ import re
 import shutil
 import subprocess
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -42,7 +42,7 @@ def unpack(dist, temp):
         shutil.unpack_archive(archive, temp)
     folder = temp / f"{GUI}-{target}"
     example = folder / "examples" / EXAMPLE.name
-    check(example.read_bytes() == EXAMPLE.read_bytes(), "Incorrect packaged example")
+    check(example.read_bytes() == EXAMPLE.read_bytes(), "The packaged orders.csv differs from the source.")
     for name in ("README.txt", "licenses/Python.txt", "licenses/PyInstaller.txt",
                  "licenses/certifi.txt", "licenses/NOTICE.txt"):
         check((folder / name).stat().st_size > 0, f"Empty packaged file {name}")
@@ -96,7 +96,7 @@ def read_port(process, path):
             if match:
                 return int(match[1])
         time.sleep(0.1)
-    raise TimeoutError("GUI did not write one loopback URL")
+    raise TimeoutError("The app did not write a valid local URL within 60 seconds.")
 
 
 @contextmanager
@@ -106,7 +106,14 @@ def running_app(app, temp, *, quit_in_browser):
     try:
         port = read_port(process, path)
         print(f"Started {app.name} PID {process.pid} on 127.0.0.1:{port}", flush=True)
-        yield port
+        try:
+            yield port
+        except Exception:
+            # A one-file bootloader owns a child server. Give both time to exit.
+            with suppress(OSError, HTTPException, RuntimeError, subprocess.TimeoutExpired):
+                request(port, "/api/quit", b"")
+                process.wait(timeout=15)
+            raise
         if not quit_in_browser:
             request(port, "/api/quit", b"")
         check(process.wait(timeout=15) == 0, "GUI failed to exit cleanly")
@@ -124,7 +131,7 @@ def csv_rows(body):
 def offline(port, cli, example, temp):
     for name in ASSETS:
         data, _ = request(port, "/" if name == "index.html" else "/" + name)
-        check(data == (WEB / name).read_bytes(), f"Unexpected bundled {name}")
+        check(data == (WEB / name).read_bytes(), f"The packaged {name} differs from the source.")
     raw, _ = request(port, "/example.csv")
     check(raw == example.read_bytes(), "GUI demo differs from orders.csv")
     query = f"seed=42&percent=50&faults={FAULTS}"
@@ -136,13 +143,15 @@ def offline(port, cli, example, temp):
     rows = preview["rows"]
     check(len(rows) == 10 and sum(r["data"]["dirty"] != r["data"]["clean"] for r in rows) == 5,
           "Expected 10 records including 5 changes")
-    print(f"Bundled assets, demo and preview verified {counts}", flush=True)
+    print(f"Checked the packaged files and demo. Preview counts {counts}", flush=True)
     for fmt in ("csv", "jsonl"):
         data, _ = request(port, f"/api/export?{query}&format={fmt}", raw)
         if fmt == "csv":
-            check(csv_rows(data) == [r["data"]["dirty"] for r in rows], "Unexpected dirty CSV")
+            check(csv_rows(data) == [r["data"]["dirty"] for r in rows],
+                  "The CSV differs from the generated values in the preview.")
         else:
-            check([json.loads(line) for line in data.splitlines()] == rows, "Unexpected JSONL")
+            check([json.loads(line) for line in data.splitlines()] == rows,
+                  "The JSONL records differ from the preview.")
         output = temp / f"result.{fmt}"
         summary = subprocess.check_output(
             [cli, "--csv", example, "--seed", "42", "--fault-percent", "50", "--faults", FAULTS,

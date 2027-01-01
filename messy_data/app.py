@@ -63,7 +63,7 @@ def _options(query, export):
             raise ValueError
         return seed, percent, faults, params.get("format")
     except ValueError:
-        raise RequestError(400, "请检查随机种子、扰动比例、故障类型和导出格式。") from None
+        raise RequestError(400, "Check the seed, change rate, fault types and export format.") from None
 
 
 def _bounded(frames, stream, limit):
@@ -71,7 +71,7 @@ def _bounded(frames, stream, limit):
     for frame in frames:
         yield frame
         if stream.buffer.tell() > limit:
-            raise RequestError(413, "生成结果过大，请缩短列名或拆分 CSV。")
+            raise RequestError(413, "The result is too large. Shorten the column names or split the CSV.")
 
 
 def _launcher():
@@ -90,11 +90,15 @@ def _generate(source, stream, seed, percent, faults, fmt):
             limited = _bounded(frames, stream, 1024 * 1024 * 1024)
             write_csv_export(stream, limited, seed=seed, format=fmt)
             return
-        stream.write('{"launcher":' + json.dumps(_launcher()) + ',"rows":[')
+        stream.write('{"launcher":' + json.dumps(_launcher()))
         for i, (stage, data) in enumerate(_bounded(frames, stream, 64 * 1024 * 1024)):
             if i >= PREVIEW_ROWS:
                 continue  # Consume the rest to validate the whole file and finish counts.
-            if i:
+            if i == 0:
+                # JavaScript enumerates integer-like object keys before other names.
+                headers = json.dumps(list(data["clean"]), ensure_ascii=False)
+                stream.write(',"headers":' + headers + ',"rows":[')
+            else:
                 stream.write(",")
             stream.write(json.dumps(csv_record(seed, stage, data), ensure_ascii=False))
         stream.write('],"counts":' + json.dumps(counts) + "}")
@@ -151,7 +155,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_error(self, code, message=None, explain=None):
         self.close_connection = True
-        self._json({"error": "请求格式或方法不受支持。"}, code)
+        self._json({"error": "Unsupported request or method."}, code)
 
     def parse_request(self):
         if not super().parse_request():
@@ -162,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
             or self.headers.get_all("Origin", []) not in ([], [self.server.origin])
             or self.headers.get_all("Sec-Fetch-Site", []) not in ([], ["same-origin"], ["none"])
         ):
-            self._json({"error": "仅允许从本机工作台访问。"}, 403)
+            self._json({"error": "Only the local editor can access this resource."}, 403)
             return False
         self.connection.settimeout(15)
         return True
@@ -170,35 +174,35 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         asset = ASSETS.get(self.path)
         if not asset:
-            self._json({"error": "未找到该资源。"}, 404)
+            self._json({"error": "Resource not found."}, 404)
             return
         path, kind = asset
         try:
             body = path.read_bytes()
         except OSError:
-            self._json({"error": "无法读取本地资源。"}, 500)
+            self._json({"error": "Could not load a local resource."}, 500)
             return
         self._send(body, kind)
 
     def _length(self, csv_input):
         if "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers:
-            raise RequestError(400, "不支持传输编码或压缩。")
+            raise RequestError(400, "Transfer encoding and compression are not supported.")
         values = self.headers.get_all("Content-Length", [])
         if not values and csv_input:
-            raise RequestError(411, "缺少请求长度。")
+            raise RequestError(411, "The Content-Length header is required.")
         if len(values) > 1 or (values and not re.fullmatch(r"[0-9]{1,19}", values[0])):
-            raise RequestError(400, "请求长度无效。")
+            raise RequestError(400, "Invalid Content-Length header.")
         size = int(values[0]) if values else 0
         if size > MAX_INPUT:
-            raise RequestError(413, "CSV 文件不能超过 10 MiB。")
+            raise RequestError(413, "CSV files must be 10 MiB or smaller.")
         if not csv_input and size:
-            raise RequestError(400, "该操作不接受文件或请求正文。")
+            raise RequestError(400, "This operation does not accept a request body.")
         if csv_input:
             kinds = self.headers.get_all("Content-Type", [])
             if len(kinds) != 1 or kinds[0].lower() != "application/octet-stream":
-                raise RequestError(415, "请使用 application/octet-stream 上传原始 CSV。")
+                raise RequestError(415, "Send the raw CSV as application/octet-stream.")
             if not size:
-                raise RequestError(400, "CSV 文件为空。")
+                raise RequestError(400, "The CSV file is empty.")
         return size
 
     def _csv(self, size, options):
@@ -210,17 +214,17 @@ class Handler(BaseHTTPRequestHandler):
                 while size:
                     chunk = self.rfile.read(min(size, 65536))
                     if not chunk:
-                        raise RequestError(400, "文件传输不完整。")
+                        raise RequestError(400, "The file transfer was interrupted.")
                     source.write(chunk)
                     size -= len(chunk)
             with TemporaryFile(mode="w+", encoding="utf-8", newline="", dir=directory) as out:
                 try:
                     _generate(Path(source.name), out, *options)
                 except UnicodeDecodeError:
-                    raise RequestError(400, "无法读取文件，请另存为 UTF-8 编码的 CSV。") from None
+                    raise RequestError(400, "Save the CSV as UTF-8 and try again.") from None
                 except (ValueError, csv.Error):
                     raise RequestError(
-                        400, "请确认 CSV 含有唯一非空的列名、至少一行数据，且每行列数一致。"
+                        400, "Use unique, nonempty column names and at least one data row. Every row must have the same number of fields."
                     ) from None
                 # Never send a partial result if a malformed record is found near EOF.
                 out.flush()
@@ -246,20 +250,20 @@ class Handler(BaseHTTPRequestHandler):
             ):
                 raise ValueError
         except Exception:
-            raise RequestError(502, "无法获取 USGS 快照，请检查网络或使用本地 CSV。") from None
+            raise RequestError(502, "Could not fetch the USGS snapshot. Check your connection or open a local CSV.") from None
         self._send(body, "text/csv", extra=extra)
 
     def do_POST(self):
         try:
             if self.headers.get_all("X-Messy-Data") != ["1"]:
-                raise RequestError(403, "缺少有效的工作台请求标记。")
+                raise RequestError(403, "Missing or invalid editor request header.")
             path, _, query = self.path.partition("?")
             if path not in ("/api/preview", "/api/export", "/api/usgs", "/api/quit"):
-                raise RequestError(404, "未找到该操作。")
+                raise RequestError(404, "Operation not found.")
             csv_input = path in ("/api/preview", "/api/export")
             size = self._length(csv_input)
             if not csv_input and query:
-                raise RequestError(400, "该操作不接受参数。")
+                raise RequestError(400, "This operation does not accept query parameters.")
             if path == "/api/quit":
                 try:
                     self._json({"ok": True})
@@ -268,7 +272,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             lock = self.server.generating if csv_input else self.server.fetching
             if not lock.acquire(timeout=1):
-                raise RequestError(409, "已有任务正在处理，请稍后重试。")
+                raise RequestError(409, "Another request is in progress. Try again in a moment.")
             try:
                 if csv_input:
                     self._csv(size, _options(query, path == "/api/export"))
@@ -281,7 +285,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ConnectionError, TimeoutError):
             pass
         except OSError:
-            self._json({"error": "无法处理本地文件，请检查临时目录与磁盘空间。"}, 500)
+            self._json({"error": "Check the temporary folder permissions and available disk space."}, 500)
 
 
 def main(argv: list[str] | None = None) -> int:

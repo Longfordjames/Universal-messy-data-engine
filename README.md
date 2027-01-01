@@ -1,117 +1,114 @@
 # Universal Messy Data Engine
 
-把本地行业数据变成可重放的故障样本，用于训练、测试导入程序或核对数据清洗结果。引擎离线运行，使用 Python 3.10+ 标准库。在仓库根目录执行以下命令。
+Messy Data adds repeatable errors to a CSV so you can test an importer or score a cleaning routine. Try a few changes in your browser, then copy the command to run the same test again.
 
-## 从一张订单表开始
+[Download and run the desktop app](docs/desktop.md) · [Sample purchase orders](examples/orders.csv) · [Architecture and verification](docs/architecture.md)
 
-[示例订单](examples/orders.csv) 有 10 行虚构数据。以下命令把 5 行内容改乱，保留另外 5 行作对照。输出路径必须是新文件。
+## Try the sample orders
+
+The desktop package includes Python and the command-line tool (CLI). After extracting the package, open `MessyData.exe` on Windows x64 or `MessyData.app` on a Mac with Apple silicon. On Linux x64, run `./MessyData` in the extracted folder.
+
+If you're running from source, use Python 3.10 or later and start the app from the repository root. The app and CLI use only the standard library.
 
 ```bash
-python -m messy_data --csv examples/orders.csv --seed 42 --fault-percent 50 --output orders.jsonl --json
+python -B -m messy_data.app
 ```
 
-终端只显示统计，文件中每行是一条 JSON 记录。以第 3 条原始订单为例，故障类型为 `swapped`。
+The app opens ten sample orders for espresso equipment. The default settings (seed 42, 50% fault rate) change five rows. Two gain extra whitespace, two lose a value and one has two fields swapped.
 
-| 字段 | 原始值 `data.clean` | 交给程序的值 `data.dirty` |
+Choose **Changed only** and look for order `00103`, the espresso tamper. Click either changed cell to compare the values.
+
+| Field | Original | After the swap |
 |---|---|---|
-| 订单号 | 00103 | 00103 |
-| 品名 | 阀门 | 阀门 |
-| 数量 | 8 | 2026-06-12 |
-| 交付日期 | 2026-06-12 | 8 |
+| Qty | `8` | `2026-06-12` |
+| Ship date | `2026-06-12` | `8` |
 
-**只把 `data.dirty` 传给待测程序。** 用 `data.clean` 核对修复结果，用 `stage` 分析哪种错误最难处理。`data.row` 是不含表头、从 1 起算的源记录号。一个字段内的换行不增加记录号。
+To try your own data, click **Open CSV** or drop a UTF-8 CSV up to 10 MiB onto the page. Set the fault types, rate and seed, then click **Generate preview**. Search and filters apply to the first 100 results. Counts and exports cover the entire file.
 
-下面的示例评估一个只会清理首尾空白的订单处理函数。
+Click **Export CSV** to download the table, or use the arrow beside it to select JSONL. When you're done, choose **Quit** and confirm. Closing the tab leaves the local server running.
+
+## Reproduce the example from the CLI
+
+Run these commands from the repository root. They set the seed and rate to match the app because the CLI defaults to seed `82371` and a rate of `5%`.
+
+```bash
+python -B -m messy_data --csv examples/orders.csv --seed 42 --fault-percent 50 --format csv --output orders-dirty.csv
+python -B -m messy_data --csv examples/orders.csv --seed 42 --fault-percent 50 --format jsonl --output orders.jsonl --json
+```
+
+| File | What it contains | How to use it |
+|---|---|---|
+| `orders-dirty.csv` | The original columns, with edits applied to the selected rows | Feed all rows to the importer, including unchanged rows |
+| `orders.jsonl` | One record per row with `case`, `seed`, `stage`, `data.row`, `data.clean` and `data.dirty` | Compare the cleaned output with `data.clean` and group failures by `stage` |
+
+Both exports use the same row order. The first data record in the source has `data.row` equal to 1. The header and line breaks inside quoted fields don't count.
+
+Use `--json` for a machine-readable summary. For local files, the CLI prints only a summary unless you specify `--output`. The default export format is JSONL. Choose a new filename in a writable directory that supports hard links. The CLI creates the final file only after every round succeeds.
+
+## Choose the faults
+
+Use a comma-separated list such as `--faults missing,swapped`. Omitting the flag selects all three types. Listing all three explicitly produces the same result in any order.
+
+| Fault | Change | Eligible rows |
+|---|---|---|
+| `whitespace` | Add a leading space and a trailing tab to one field | Any row |
+| `missing` | Clear one field | At least one nonempty value |
+| `swapped` | Exchange two fields | At least two different values |
+
+`--fault-percent` takes an integer from 0 to 100. The engine processes batches of 100 rows and rounds the target for the last batch to the nearest row, with ties rounded up. It applies one fault per selected row and shuffles only batches with changes.
+
+If too few rows qualify, `affected_rows` counts actual changes and `csv_skipped` reports the shortfall. For instance, choosing only `swapped` for a one-column file leaves every row in place.
+
+CSV input must be comma-separated UTF-8, with an optional BOM. Column names must be nonempty and unique after trimming. Include at least one data row and keep the column count consistent. Values remain strings, preserving leading zeros and decimal places. Python's `csv.field_size_limit()` applies.
+
+## Get an optional USGS snapshot
+
+Choose **USGS snapshot** to fetch the [official earthquake feed for the past 24 hours](https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.csv). Click **Save original** to download the unmodified CSV or **Source details** to see the URL, retrieval time and SHA-256.
+
+Only the first command below needs internet access.
+
+```bash
+python -B -m messy_data.fetch --output observations.csv
+python -B -m messy_data --csv observations.csv --seed 42 --fault-percent 50 --faults missing,swapped --format csv --output observations-dirty.csv
+```
+
+The downloader saves the original bytes in `observations.csv` and the source URL, UTC retrieval time and SHA-256 in `observations.csv.json`. Both paths must be new. The feed changes throughout the day, so reuse the saved file for replay. Keep the engine and Python versions, seed, rate and fault selection the same.
+
+## Other inputs and Python use
+
+```bash
+python -B -m messy_data --list
+python -B -m messy_data --case recovery/kev --seed 42 --emit
+python -B -m messy_data --case inputs/epss --rounds 2 --json
+python -B -m unittest discover -v
+```
+
+- `--emit` prints synthetic samples only. `--rounds N` uses consecutive seeds starting at `--seed`.
+- `--epss FILE` reads a CSV or gzipped CSV with `cve,epss` columns, or a closed SQLite snapshot with `epss(id, probability)`. Use `--reference-epss OTHER` to check a trusted snapshot of the same release before generating any rows. Each page produces a `mixed` sample and a `retry`. Even a 0% rate permits changes to case, spacing and order in `mixed`.
+- `--sbom FILE` accepts a trusted JSON object in UTF-8, or UTF-16 with a BOM. It produces three variants with truncation, invalid encoding and a duplicate key, followed by a byte-exact `retry`. JSONL stores binary data as `base64`.
+- `--faults` and `--format csv` apply only to ordinary CSV input. Exit codes are `0` for success, `1` for generation or save failure and `2` for invalid options or paths.
+
+To inspect individual records in Python, use the same case as the app. The iterator can return valid rows before it encounters a malformed record in a later batch.
 
 ```python
-import json
 from collections import Counter
-
-def repair(order):
-    return {key: value.strip() for key, value in order.items()}
-
-correct = total = 0
-unresolved = Counter()
-with open("orders.jsonl", encoding="utf-8") as samples:
-    for line in samples:
-        sample = json.loads(line)
-        pair = sample["data"]
-        result = repair(pair["dirty"])
-        total += 1
-        if result == pair["clean"]:
-            correct += 1
-        else:
-            unresolved[sample["stage"]] += 1
-print(correct, total, dict(unresolved))
-```
-
-在这个例子中，处理后有 7 行完全正确。剩余 2 行缺值、1 行错列。对于无法可靠复原的缺失值，行业程序也可以选择标记待核对，单独评估检出率和误报率。
-
-如果下游程序只读 CSV，可以从同一份结果写出仅含业务字段的文件。行序与 JSONL 一致，评分时可按行配对。
-
-```python
-import csv
-import json
-
-with open("orders.jsonl", encoding="utf-8") as samples, open(
-    "orders-dirty.csv", "x", encoding="utf-8", newline=""
-) as target:
-    for i, line in enumerate(samples):
-        row = json.loads(line)["data"]["dirty"]
-        if i == 0:
-            writer = csv.DictWriter(target, fieldnames=list(row))
-            writer.writeheader()
-        writer.writerow(row)
-```
-
-## 输入和扰动规则
-
-| 参数 | 输入条件 | 结果 |
-|---|---|---|
-| `--csv FILE` | 逗号分隔的 UTF-8 表格，可带 BOM。第一条记录为表头，列名去除首尾空白后非空且唯一，至少一行数据，各行等宽 | 每行一对原始值和扰动值，字段均为字符串，保留前导零和小数位 |
-| `--epss FILE` | 含 `cve,epss` 的 CSV、CSV.GZ 或已关闭的 SQLite 快照，表为 `epss(id, probability)` | 每页依次输出 `mixed` 和 `retry`。后者是规范化后的干净 ID 和分数，其他列不导出 |
-| `--sbom FILE` | 已知可信的 JSON 对象，UTF-8 或带 BOM 的 UTF-16。拒绝重复键和非法数值常量 | 随机顺序输出截断、编码损坏、重复键 3 个版本，随后 `retry` 逐字节返回原文件。用 `base64` 保存二进制 |
-
-普通 CSV 按 100 条记录一批处理。每批随机选择不同的行，对每行实施一次确实改变内容的操作。存在受影响行时还会打乱批内顺序。`--fault-percent` 是 0 至 100 的整数，默认 5。受影响行数按总数乘比例四舍五入，小表可能为零。0% 保持原顺序和原值，100% 保证每行都变动。
-
-- `clean` 保留输入行。
-- `missing` 将一个非空字段置为空字符串。
-- `whitespace` 在一个值前后添加空格和制表符。
-- `swapped` 对调同一行内两个不同的值。
-
-CSV 的 `clean` 指用户提供的原值。引擎检查表格结构，不判断业务内容是否正确。先处理文件开头的说明行、变长行和其他分隔符。字段长度受 Python `csv.field_size_limit()` 限制。
-
-EPSS 沿用原有规则。扰动比例只控制冲突值、字段缺失等实质错误涉及的 ID 数量。即使为 0%，`mixed` 仍会改变大小写、空白和顺序。分数必须在 [0, 1] 内，且转为浮点再写为十进制时不丢失数值精度。可用 `--reference-epss OTHER` 与同批次的独立可信快照校对。开启该选项时，先在内存中完整比对 ID 和分数，匹配后才产生样本。SBOM 故障数不受比例控制。
-
-## 运行与重放
-
-```bash
-python -m messy_data --list
-python -m messy_data --case recovery/kev --seed 42 --emit
-python -m messy_data --case inputs/epss --rounds 2 --json
-python -m unittest discover -v
-```
-
-- 不提供本地文件时有 53 个内置用例。`--emit` 只向终端输出合成样本，`--json` 输出统计。传入 `--csv` 时才会启用 `inputs/csv`。
-- `--output FILE` 显式保存单个本地输入的 JSONL，并自动选择对应的用例。文件含原始数据，**扰动不会脱敏**。敏感数据请先脱敏，结果放在私有目录，避免提交到仓库。
-- 只有全部轮次成功才会发布输出文件。目标目录需要可写并支持硬链接。已有文件不会被覆盖。退出码 0 表示成功，1 表示生成或保存失败，2 表示选项或路径不合法。
-- `--rounds N` 从 `--seed` 起连续取 N 个种子。固定输入文件、命令参数、代码和 Python 版本来重放。按原始文件或业务实体划分训练集与验证集，再分别扰动，避免同一条记录的变体跨集合泄漏。
-- 合成场景里的 `control` 是对照样本，可能已含边界情况。`retry` 可能是更新后的响应。二者都不能在所有用例中直接当作训练真值。标准相关示例不执行完整的官方 Schema 验证。
-
-Python 调用方可以直接迭代，无需导出文件。
-
-```python
 from pathlib import Path
 from messy_data import cases, run_case
 
+counts = Counter()
 name = "inputs/csv"
-operation = cases(csv_path=Path("examples/orders.csv"), fault_percent=50)[name]
+operation = cases(
+    csv_path=Path("examples/orders.csv"),
+    counts=counts,
+    fault_percent=50,
+    faults=("whitespace", "missing", "swapped"),
+)[name]
+
 for stage, pair in run_case(name, operation, seed=42):
     print(pair["row"], stage)
+print(counts)
 ```
 
-CSV 迭代时，后续批次可能因输入格式不合法而报错。需要整份数据成功后才交付给下游时，请用 `--output`。
+## Data privacy
 
-## 架构评审
-
-[查看升级前后对比及设计取舍](docs/architecture.md)。当前版本保持离线，图中的独立下载命令尚未实施。
+Your CSV stays on your computer. The app uses temporary files while processing each request. The optional USGS request sends no local data. **Adding faults does not anonymize records.** Remove sensitive data before use and store exports privately, especially JSONL files containing originals. Check untrusted CSV cells for formulas before opening them in a spreadsheet.

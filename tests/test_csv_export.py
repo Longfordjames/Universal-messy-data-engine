@@ -55,8 +55,8 @@ class ExportTest(unittest.TestCase):
 
     def test_pairs_preserve_strings_and_labels_across_batches_and_rounds(self):
         original = (
-            '\ufeffid,名称,price\r\n'
-            + ''.join(f'{n:04d},"PRIVATE_MARKER,\n测试",1.20\r\n' for n in range(1, 104))
+            '\ufeffid,Café,price\r\n'
+            + ''.join(f'{n:04d},"PRIVATE_MARKER,\nCrème",1.20\r\n' for n in range(1, 104))
         ).encode()
         self.source.write_bytes(original)
         args = ["--csv", self.source, "--fault-percent", "50", "--seed", "42", "--rounds", "2"]
@@ -78,7 +78,7 @@ class ExportTest(unittest.TestCase):
                 pair, fault = item["data"], item["stage"]
                 clean, dirty = pair["clean"], pair["dirty"]
                 self.assertEqual(clean, {
-                    "id": f"{pair['row']:04d}", "名称": "PRIVATE_MARKER,\n测试", "price": "1.20"
+                    "id": f"{pair['row']:04d}", "Café": "PRIVATE_MARKER,\nCrème", "price": "1.20"
                 })
                 changed = [key for key in clean if clean[key] != dirty[key]]
                 if fault == "clean":
@@ -110,9 +110,48 @@ class ExportTest(unittest.TestCase):
                 if not rate:
                     self.assertEqual([r["row"] for _, r in rows], list(range(1, len(rows) + 1)))
 
-    def test_explicit_all_replays_legacy_orders_byte_for_byte(self):
+    def test_example_orders_keep_identifiers_and_seeded_changes(self):
         source = Path(__file__).resolve().parents[1] / "examples" / "orders.csv"
-        args = ["--csv", source, "--seed", "42", "--fault-percent", "50", "--json"]
+        with source.open(encoding="utf-8", newline="") as stream:
+            reader = csv.DictReader(stream, strict=True)
+            self.assertEqual(reader.fieldnames, ["Order ID", "Item", "Qty", "Unit price", "Ship date"])
+            orders = list(reader)
+        self.assertEqual(len(orders), 10)
+        for i, order in enumerate(orders, 101):
+            self.assertEqual(order["Order ID"], f"{i:05d}")
+            self.assertTrue(all(order.values()))
+            self.assertEqual(len(set(order.values())), 5)
+            self.assertRegex(order["Unit price"], r"^\d+\.\d{2}$")
+        op = cases(csv_path=source, fault_percent=50)["inputs/csv"]
+        frames = list(run_case("inputs/csv", op, seed=42))
+        self.assertEqual([pair["row"] for _, pair in frames], [8, 4, 1, 7, 3, 9, 5, 2, 6, 10])
+        self.assertEqual(
+            {pair["row"]: stage for stage, pair in frames if stage != "clean"},
+            {4: "whitespace", 7: "missing", 3: "swapped", 9: "missing", 10: "whitespace"},
+        )
+        for stage, pair in frames:
+            self.assertEqual(pair["clean"], orders[pair["row"] - 1])
+            if stage == "swapped":
+                dirty = pair["dirty"]
+                self.assertEqual((dirty["Qty"], dirty["Ship date"]), ("2026-06-12", "8"))
+
+    def test_explicit_all_replays_legacy_orders_byte_for_byte(self):
+        # Keep the original UTF-8 input isolated from the bundled demo.
+        legacy = (
+            '\u8ba2\u5355\u53f7,\u54c1\u540d,\u6570\u91cf,\u5355\u4ef7,\u4ea4\u4ed8\u65e5\u671f\n'
+            '00101,\u6c34\u6cf5,2,385.00,2026-06-11\n'
+            '00102,\u6e29\u5ea6\u8ba1,16,49.90,2026-06-11\n'
+            '00103,\u9600\u95e8,8,32.60,2026-06-12\n'
+            '00104,\u7535\u7f06,50,8.00,2026-06-13\n'
+            '00105,\u6ee4\u82af,12,55.20,2026-06-14\n'
+            '00106,\u8f74\u627f,32,18.30,2026-06-15\n'
+            '00107,\u4f20\u611f\u5668,1,250.00,2026-06-15\n'
+            '00108,\u87ba\u6813,200,0.75,2026-06-16\n'
+            '00109,\u5bc6\u5c01\u5708,100,1.40,2026-06-16\n'
+            '00110,\u51b7\u5374\u6db2,6,76.50,2026-06-17\n'
+        )
+        self.source.write_bytes(legacy.encode("utf-8"))
+        args = ["--csv", self.source, "--seed", "42", "--fault-percent", "50", "--json"]
         stats = self.cli(*args, "--output", self.output)
         self.assertEqual(
             hashlib.sha256(self.output.read_bytes()).hexdigest(),
@@ -126,19 +165,19 @@ class ExportTest(unittest.TestCase):
             self.assertEqual(explicit.read_bytes(), self.output.read_bytes())
 
     def test_csv_only_dirty_values_and_one_header_across_rounds(self):
-        self.source = self.root / "PRIVATE_MARKER 订单.csv"
+        self.source = self.root / "PRIVATE_MARKER Café orders.csv"
         self.source.write_bytes((
-            '\ufeff编号,说明,数量\r\n'
-            '001,"测,试\r\n""行""",1.20\r\n'
+            '\ufeffID,Café,Price\r\n'
+            '001,"Latte, large\r\n""oat milk""",1.20\r\n'
             '002,"x\ry\nz",2.00\r\n'
         ).encode("utf-8"))
         args = ["--csv", self.source, "--seed", "-7", "--rounds", "2", "--fault-percent", "100",
                 "--faults", "swapped", "--json"]
         stats = self.cli(*args, "--output", self.output)
-        dirty = self.root / "仅扰动值.csv"
+        dirty = self.root / "Café results.csv"
         self.assertEqual(self.cli(*args, "--format", "csv", "--output", dirty), stats)
         self.assertNotIn(b"\r\r\n", dirty.read_bytes())
-        self.assertTrue(dirty.read_bytes().startswith("编号,说明,数量\r\n".encode("utf-8")))
+        self.assertTrue(dirty.read_bytes().startswith("ID,Café,Price\r\n".encode("utf-8")))
         self.assertNotIn(b"\r", self.output.read_bytes())
         with dirty.open(encoding="utf-8", newline="") as stream:
             self.assertEqual(list(csv.DictReader(stream)), [r["data"]["dirty"] for r in self.records()])
@@ -226,7 +265,7 @@ class ExportTest(unittest.TestCase):
         self.assertCountEqual(self.root.iterdir(), [self.source, self.output])
 
     def test_windows_path_checks_before_open(self):
-        for path in (r"C:\数据 演示\订单.csv", r"..\input.csv", "orders.csv"):
+        for path in (r"C:\Demo data\Café orders.csv", r"..\input.csv", "orders.csv"):
             self.assertTrue(_local_path(PureWindowsPath(path)), path)
         for path in (r"\\host\share\in.csv", "//host/share/in.csv", r"\\?\C:\out.csv",
                      r"\\.\pipe\file", r"C:\data\NUL.txt", r"C:\a.csv:stream", "out. "):

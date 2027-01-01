@@ -19,7 +19,7 @@ from messy_data import __main__ as cli, fetch
 
 URL = "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.csv"
 HEADER = b"time,latitude,longitude,depth,mag,id,place\r\n"
-EVENT = '2026-06-14T00:00:00.123Z,10,-150,4.7,2.1,ab01,"岛, East"\r\n'.encode("utf-8")
+EVENT = '2026-06-14T00:00:00.123Z,10,-150,4.7,2.1,ab01,"Hawaiʻi, East"\r\n'.encode("utf-8")
 RAW = b"\xef\xbb\xbf" + HEADER + EVENT
 
 
@@ -42,7 +42,7 @@ class FetchTest(unittest.TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.output = self.root / "PRIVATE_MARKER 观测.csv"
+        self.output = self.root / "PRIVATE_MARKER Hawaiʻi events.csv"
         self.sidecar = self.output.with_suffix(".csv.json")
         opener = patch.object(fetch, "build_opener")
         self.build = opener.start()
