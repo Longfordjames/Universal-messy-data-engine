@@ -139,6 +139,27 @@ class FetchTest(unittest.TestCase):
             with self.assertRaises(fetch.FetchError):
                 fetch.fetch_usgs()
 
+    def test_full_utc_event_times_preserve_fractional_precision(self):
+        for fraction in (b"", b".1", b".123", b".123456", b".123456789"):
+            with self.subTest(fraction=fraction):
+                stamp = b"2024-02-29T23:59:59" + fraction + b"Z"
+                raw = RAW.replace(b"2026-06-14T00:00:00.123Z", stamp)
+                self.open.return_value = Response(raw)
+                self.assertEqual(fetch.fetch_usgs()[0], raw)
+
+    def test_incomplete_or_invalid_event_times_never_published(self):
+        for stamp in (
+            b"2026-06-12Z", b"2026-06-12T12:34Z", b"2026-06-12 12:34:56Z",
+            b"2026-06-12T12:34:56", b"2026-06-12T12:34:56+00:00",
+            b"2026-06-12T12:34:56.Z", b"2026-06-12T12:34:56.1xZ",
+            b"2026-02-29T12:34:56Z", b"2026-06-12T24:00:00Z",
+            b"2026-06-12T12:60:00Z", b"2026-06-12T12:34:60Z",
+        ):
+            with self.subTest(stamp=stamp):
+                self.open.return_value = Response(RAW.replace(b"2026-06-14T00:00:00.123Z", stamp))
+                self.run_cli(1)
+                self.assertEqual(list(self.root.iterdir()), [])
+
     def test_invalid_feeds_never_published(self):
         for raw in (
             b"", HEADER, RAW + EVENT, RAW.replace(b"depth", b"other"),

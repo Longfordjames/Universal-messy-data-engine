@@ -6,6 +6,7 @@ import io
 import json
 import math
 import os
+import re
 import ssl
 import sys
 from datetime import datetime, timezone
@@ -21,6 +22,7 @@ MAX_BYTES = 10 * 1024 * 1024
 SOCKET_TIMEOUT = 10
 DOWNLOAD_TIMEOUT = 30
 REQUIRED_COLUMNS = {"time", "latitude", "longitude", "depth", "mag", "id", "place"}
+UTC_TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z", re.ASCII)
 
 
 class FetchError(ValueError):
@@ -74,10 +76,13 @@ def _validate_csv(data: bytes) -> None:
     for values in rows:
         row = dict(zip(fields, values, strict=True))
         event_id = row["id"].strip()
-        if not event_id or event_id in seen or not row["time"].endswith("Z"):
+        timestamp = UTC_TIMESTAMP.fullmatch(row["time"])
+        if not event_id or event_id in seen or not timestamp:
             raise FetchError("Invalid USGS event ID or timestamp.")
         seen.add(event_id)
-        datetime.fromisoformat(row["time"][:-1] + "+00:00")
+        # Validate the calendar and clock separately from the optional fraction.
+        # Python 3.10 accepts fewer fractional precisions than later versions.
+        datetime.fromisoformat(timestamp[1])
         if not (-90 <= float(row["latitude"]) <= 90 and -180 <= float(row["longitude"]) <= 180):
             raise FetchError("Invalid USGS coordinates.")
         # Magnitudes can be unavailable for events awaiting review.
