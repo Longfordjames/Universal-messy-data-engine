@@ -22,7 +22,10 @@ MAX_BYTES = 10 * 1024 * 1024
 SOCKET_TIMEOUT = 10
 DOWNLOAD_TIMEOUT = 30
 REQUIRED_COLUMNS = {"time", "latitude", "longitude", "depth", "mag", "id", "place"}
-UTC_TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z", re.ASCII)
+# Enforce the clock range here because some Python versions normalize 24:00:00.
+UTC_TIMESTAMP = re.compile(
+    r"(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?Z", re.ASCII
+)
 
 
 class FetchError(ValueError):
@@ -80,8 +83,7 @@ def _validate_csv(data: bytes) -> None:
         if not event_id or event_id in seen or not timestamp:
             raise FetchError("Invalid USGS event ID or timestamp.")
         seen.add(event_id)
-        # Validate the calendar and clock separately from the optional fraction.
-        # Python 3.10 accepts fewer fractional precisions than later versions.
+        # Only the calendar date still needs validation.
         datetime.fromisoformat(timestamp[1])
         if not (-90 <= float(row["latitude"]) <= 90 and -180 <= float(row["longitude"]) <= 180):
             raise FetchError("Invalid USGS coordinates.")
