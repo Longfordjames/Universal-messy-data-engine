@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Messy Data · 数据扰动工作台</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <img src="/logo.svg" alt="" width="35" height="35">
+      <strong class="brand" lang="en">Messy Data</strong>
+      <h1>数据扰动工作台</h1>
+      <span class="local" id="local">本地运行</span>
+      <button id="help" class="plain" aria-label="使用说明"><svg class="icon"><use href="/icons.svg#help"/></svg><span>使用说明</span></button>
+      <button id="quit" class="plain" aria-label="退出"><svg class="icon"><use href="/icons.svg#power"/></svg><span>退出</span></button>
+    </div>
+  </header>
+  <main class="wrap layout" id="workspace">
+    <aside>
+      <section class="card source">
+        <h2><svg class="icon"><use href="/icons.svg#database"/></svg>数据源</h2>
+        <input id="file" type="file" accept=".csv,text/csv" hidden>
+        <button class="drop" id="drop">
+          <svg class="icon"><use href="/icons.svg#upload"/></svg>
+          <span><strong>点击上传</strong> 或拖入 CSV 文件</span>
+          <small>UTF-8 编码 · 最大 10 MiB</small>
+        </button>
+        <div class="sources">
+          <button id="example" title="载入本地订单示例"><svg class="icon"><use href="/icons.svg#table"/></svg>订单示例</button>
+          <button id="usgs" title="联网获取 USGS 过去 24 小时的地震观测 CSV"><svg class="icon"><use href="/icons.svg#quake"/></svg><span>USGS 快照</span></button>
+        </div>
+        <div class="snapshot" id="snapshot" hidden>
+          <button id="save" class="plain"><svg class="icon"><use href="/icons.svg#download"/></svg>保存原始快照</button>
+          <button id="metadata" class="plain">来源详情</button>
+        </div>
+        <p id="sourceError" class="error" role="alert" hidden></p>
+      </section>
+
+      <section class="card settings">
+        <div class="box-head">
+          <h2><svg class="icon"><use href="/icons.svg#sliders"/></svg>扰动设置</h2>
+          <button id="reset" class="plain"><svg class="icon"><use href="/icons.svg#reset"/></svg>重置</button>
+          <button id="collapse" class="plain" aria-controls="settingsForm" aria-expanded="true">
+            <span></span><svg class="icon"><use href="/icons.svg#down"/></svg>
+          </button>
+        </div>
+        <form id="settingsForm" novalidate>
+          <div class="rate">
+            <label for="percent">扰动比例</label>
+            <div class="rate-box">
+              <input id="percent" inputmode="numeric" type="number" min="0" max="100" step="1" value="50" required>%
+            </div>
+          </div>
+          <input id="slider" aria-label="调整扰动比例" type="range" min="0" max="100" step="1" value="50">
+          <div class="ticks" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></div>
+          <fieldset>
+            <legend>故障类型</legend>
+            <label class="fault whitespace" title="在字段开头加空格，末尾加制表符">
+              <span class="tile"><svg class="icon"><use href="/icons.svg#whitespace"/></svg></span>
+              首尾空白<input type="checkbox" role="switch" name="fault" value="whitespace" checked>
+            </label>
+            <label class="fault missing" title="把一个非空字段置为空字符串">
+              <span class="tile"><svg class="icon"><use href="/icons.svg#missing"/></svg></span>
+              字段缺失<input type="checkbox" role="switch" name="fault" value="missing" checked>
+            </label>
+            <label class="fault swapped" title="对调同一行内两个不同的值">
+              <span class="tile"><svg class="icon"><use href="/icons.svg#swapped"/></svg></span>
+              字段互换<input type="checkbox" role="switch" name="fault" value="swapped" checked>
+            </label>
+          </fieldset>
+          <label for="seed">随机种子 <span lang="en">Seed</span></label>
+          <div class="seed-box">
+            <input id="seed" type="text" inputmode="numeric" maxlength="17" value="42" autocomplete="off" required>
+            <button class="plain" id="random" aria-label="随机生成种子" type="button" title="随机生成种子"><svg class="icon"><use href="/icons.svg#dice"/></svg></button>
+          </div>
+          <p id="settingsError" class="error" role="alert" hidden></p>
+          <button class="primary" id="generate"><svg class="icon"><use href="/icons.svg#play"/></svg><span>生成预览</span></button>
+        </form>
+      </section>
+    </aside>
+
+    <section class="card preview" aria-labelledby="previewTitle">
+      <div class="preview-head">
+        <h2 id="previewTitle">数据预览</h2>
+        <div class="filename"><svg class="icon"><use href="/icons.svg#file"/></svg><bdi id="filename">正在载入…</bdi></div>
+        <div class="actions">
+          <button id="copy" disabled><svg class="icon"><use href="/icons.svg#terminal"/></svg>复制 CLI</button>
+          <div class="export">
+            <button class="primary" id="export" disabled><svg class="icon"><use href="/icons.svg#download"/></svg><span>导出 CSV</span></button>
+            <button class="primary" id="formats" aria-label="选择导出格式" aria-expanded="false" aria-controls="formatMenu" disabled><svg class="icon"><use href="/icons.svg#down"/></svg></button>
+            <div class="menu" id="formatMenu" hidden>
+              <button data-format="csv"><svg class="icon"><use href="/icons.svg#table"/></svg><span>CSV<small>仅导出扰动后的表格</small></span><svg class="icon"><use href="/icons.svg#check"/></svg></button>
+              <button data-format="jsonl"><svg class="icon"><use href="/icons.svg#code"/></svg><span>JSONL<small>含原值、扰动值和故障类型</small></span><svg class="icon"><use href="/icons.svg#check"/></svg></button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="summary" aria-label="全量统计，点击故障类型筛选预览">
+        <div class="affected">
+          <div class="ring">
+            <svg viewBox="0 0 60 60" aria-hidden="true">
+              <circle cx="30" cy="30" r="26"/>
+              <circle id="progress" cx="30" cy="30" r="26" pathLength="100" stroke-dasharray="0 100"/>
+            </svg>
+            <strong id="ratio">–</strong>
+          </div>
+          <div><span>实际扰动</span><div class="metric"><strong id="affected">–</strong><span id="total"></span></div></div>
+        </div>
+        <button class="metric-type whitespace" data-stage="whitespace" aria-pressed="false"><span>首尾空白</span><strong>–</strong></button>
+        <button class="metric-type missing" data-stage="missing" aria-pressed="false"><span>字段缺失</span><strong>–</strong></button>
+        <button class="metric-type swapped" data-stage="swapped" aria-pressed="false"><span>字段互换</span><strong>–</strong></button>
+        <button class="metric-type clean" data-stage="clean" aria-pressed="false"><span>未变化</span><strong>–</strong></button>
+      </div>
+
+      <p class="notice" role="status" id="stale" hidden>设置已更改，重新生成预览后即可导出。</p>
+      <p class="notice" role="status" id="skipped" hidden></p>
+      <div id="data" hidden>
+        <div class="tools">
+          <div class="tabs">
+            <button class="plain" id="all" aria-pressed="true">全部数据</button>
+            <button class="plain" id="changed" aria-pressed="false">仅看变化</button>
+            <button class="plain" id="filter" aria-label="取消类型筛选" hidden><span></span><svg class="icon"><use href="/icons.svg#close"/></svg></button>
+          </div>
+          <label class="originals"><input id="originals" type="checkbox" checked>显示原值</label>
+          <label class="search">
+            <svg class="icon"><use href="/icons.svg#search"/></svg>
+            <input id="search" type="search" placeholder="搜索预览数据" autocomplete="off" aria-label="搜索预览数据">
+          </label>
+        </div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="扰动前后对照表，可滚动查看">
+          <table>
+            <thead id="columns"></thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <p class="empty" id="noMatch" hidden>没有匹配的数据。<button class="plain" id="clear">清空筛选</button></p>
+        </div>
+        <div class="footer">
+          <span id="shown" role="status"></span>
+          <span class="page-columns" hidden>
+            <button class="plain" id="previous">上一组列</button>
+            <span id="columnRange"></span>
+            <button class="plain" id="next">下一组列</button>
+          </span>
+          <span class="legend"><b>␣</b> 空格 <b>⇥</b> 制表符</span>
+        </div>
+      </div>
+      <p id="initial" class="empty" role="status">正在读取本地示例…</p>
+    </section>
+  </main>
+  <p class="wrap closed" id="closed" hidden>本地服务已退出，可以关闭此页面。</p>
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <dialog id="dialog" aria-labelledby="dialogTitle">
+    <div class="box-head"><h2 id="dialogTitle"></h2><button class="plain" id="dismiss" aria-label="关闭"><svg class="icon"><use href="/icons.svg#close"/></svg></button></div>
+    <div id="detail"></div>
+    <div class="dialog-actions" hidden>
+      <button id="cancel">取消</button>
+      <button id="confirm">退出服务</button>
+    </div>
+  </dialog>
+  <template id="instructions">
+    <h3>选择 CSV</h3>
+    <p>上传带表头的 UTF-8 文件，或使用内置订单示例。每列需有唯一的名称，每行列数须相同。文件只在本机处理。</p>
+    <p>点击「USGS 快照」会联网获取过去 24 小时的地震记录。保存原始快照后，可以离线重放。</p>
+    <h3>生成与检查</h3>
+    <p>每 100 行为一批，按比例选取记录，并打乱有扰动的批次。首尾空白会添加空格与制表符，字段缺失会清空一个非空值，字段互换会交换两个不同的值。</p>
+    <p>统计覆盖全表，预览与筛选仅限前 100 条结果。源行号不含表头。点击统计中的类型可筛选，点击数据单元格可查看完整对照。</p>
+    <h3>导出与复现</h3>
+    <p>点击导出按钮旁的箭头选择格式。CSV 保留扰动后的字段，JSONL 还包含原始行和标签。复制 CLI 使用相同参数和格式。相同文件、参数和运行版本可重现结果。</p>
+    <p>扰动不会脱敏。请妥善保存结果，检查不可信来源的 CSV 后再用电子表格打开，避免执行公式。</p>
+    <p>使用右上角「退出」关闭本地服务。直接关闭标签页不会停止服务。</p>
+  </template>
+</body>
+</html>

@@ -1,0 +1,5 @@
+# Build environment only. The browser test installs Playwright after freezing.
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+# Copy Mozilla's CA data and license, without bundling the Python package.
+certifi==2026.11.20
