@@ -3,19 +3,41 @@
 import argparse
 import base64
 import json
+import ntpath
 import os
 import sys
 from collections import Counter
 from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 
-from . import DEFAULT_SEED, cases, run_case
+from . import CSV_FAULTS, DEFAULT_SEED, cases, run_case, write_csv_export
 
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         # argparse's standard messages may include raw argument values.
         self.exit(2, "Invalid options or local input. Use --help for usage.\n")
+
+
+def _local_path(path: Path) -> bool:
+    # Reject UNC and device namespaces before any filesystem access.
+    if "\x00" in str(path) or str(path).replace("/", "\\").startswith("\\\\"):
+        return False
+    if isinstance(path, PureWindowsPath):
+        # Reject NTFS alternate streams and reserved devices, including NUL.txt.
+        parts = path.parts[1:] if path.anchor else path.parts
+        for part in parts:
+            if hasattr(ntpath, "isreserved"):  # Python 3.13+
+                reserved = ntpath.isreserved(part)
+            else:
+                reserved = PureWindowsPath(part).is_reserved()
+            if reserved or ":" in part or (part != ".." and part.endswith((" ", "."))):
+                return False
+    return True
+
+
+def _new_output(path: Path) -> bool:
+    return _local_path(path) and not os.path.lexists(path) and path.parent.is_dir()
 
 
 def _emit(stream, name, seed, stage, value, *, ascii_only):
@@ -33,7 +55,13 @@ def _run(args, selected, stream):
     for seed in range(args.seed, args.seed + args.rounds):
         for name, operation in selected.items():
             try:
-                for stage, payload in run_case(name, operation, seed):
+                frames = run_case(name, operation, seed)
+                if name == "inputs/csv" and stream is not None:
+                    samples += write_csv_export(
+                        stream, frames, seed=seed, format=args.format, write_header=seed == args.seed
+                    )
+                    continue
+                for stage, payload in frames:
                     if stream is not None:
                         _emit(stream, name, seed, stage, payload, ascii_only=args.emit)
                     samples += 1
@@ -45,7 +73,14 @@ def _run(args, selected, stream):
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = _Parser(prog="python -m messy_data", description=__doc__, allow_abbrev=False)
+    frozen = getattr(sys, "frozen", False)
+    fetch_command = "messy-data fetch" if frozen else "python -m messy_data.fetch"
+    parser = _Parser(
+        prog="messy-data" if frozen else "python -m messy_data",
+        description=__doc__,
+        allow_abbrev=False,
+        epilog=f"Download USGS data with {fetch_command} --output observations.csv",
+    )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="First deterministic seed")
     parser.add_argument("--rounds", type=int, default=1, help="Number of consecutive seeds")
     parser.add_argument("--case", help="One group or group/name from --list")
@@ -64,12 +99,23 @@ def main(argv: list[str] | None = None) -> int:
         default=5,
         help="Percent of CSV rows or EPSS IDs to damage (0 to 100, default 5)",
     )
+    parser.add_argument(
+        "--faults",
+        metavar="LIST",
+        help="CSV only. Comma-separated subset of whitespace,missing,swapped (default all). "
+             "Rows without an applicable fault stay clean.",
+    )
     parser.add_argument("--sbom", type=Path, help="Read one known-good supplier JSON file")
     parser.add_argument(
         "--output",
         type=Path,
         metavar="FILE",
-        help="Save one local input's samples, including original data, to a NEW JSONL file",
+        help="Save one local input to a NEW file. Output may contain sensitive original data.",
+    )
+    parser.add_argument(
+        "--format",
+        choices=("csv", "jsonl"),
+        help="With --output, save JSONL including originals (default) or dirty CSV only (--csv)",
     )
     parser.add_argument(
         "--emit",
@@ -86,6 +132,16 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("Missing primary input")
     if args.output and args.list:
         parser.error("Cannot save a listing")
+    if args.format is not None and not args.output:
+        parser.exit(2, "--format requires --output FILE.\n")
+    if args.format == "csv" and not args.csv:
+        parser.exit(2, "--format csv requires --csv FILE.\n")
+    args.format = args.format or "jsonl"
+    faults = CSV_FAULTS
+    if args.faults is not None:
+        if not args.csv:
+            parser.exit(2, "--faults requires --csv FILE.\n")
+        faults = tuple(item.strip() for item in args.faults.split(","))
     if args.csv or args.output:
         if len(local) != 1 or args.case not in (None, "inputs", f"inputs/{local[0]}"):
             parser.exit(2, "Use exactly one matching local input with --csv or --output.\n")
@@ -96,14 +152,18 @@ def main(argv: list[str] | None = None) -> int:
     if not 0 <= args.fault_percent <= 100:
         parser.error("--fault-percent must be between 0 and 100")
     counts: Counter[str] = Counter()
-    selected = cases(
-        csv_path=args.csv,
-        epss=args.epss,
-        reference_epss=args.reference_epss,
-        sbom=args.sbom,
-        counts=counts,
-        fault_percent=args.fault_percent,
-    )
+    try:
+        selected = cases(
+            csv_path=args.csv,
+            epss=args.epss,
+            reference_epss=args.reference_epss,
+            sbom=args.sbom,
+            counts=counts,
+            fault_percent=args.fault_percent,
+            faults=faults,
+        )
+    except ValueError:
+        parser.exit(2, "Use a nonempty subset of whitespace,missing,swapped without repeats.\n")
     if args.case is not None:
         selected = {
             k: v for k, v in selected.items() if k == args.case or k.startswith(args.case + "/")
@@ -121,22 +181,20 @@ def main(argv: list[str] | None = None) -> int:
             case = "epss" if kind == "reference_epss" else kind
             if (
                 f"inputs/{case}" not in selected
-                or PureWindowsPath(path).drive.startswith("\\\\")
+                or not _local_path(path)
                 or not path.is_file()
             ):
                 parser.error("Invalid local file")
         if args.reference_epss and args.reference_epss.samefile(args.epss):
             parser.error("Identical files")
-        if args.output and (
-            PureWindowsPath(args.output).drive.startswith("\\\\") or os.path.lexists(args.output)
-        ):
+        if args.output and not _new_output(args.output):
             parser.exit(2, "Choose a new local output file. Existing files are never replaced.\n")
     except (ValueError, OSError):
         parser.error("Cannot open file")
     try:
         if args.output:
             with NamedTemporaryFile(
-                mode="w", encoding="utf-8", newline="\n", dir=args.output.parent
+                mode="w", encoding="utf-8", newline="", dir=args.output.parent
             ) as stream:
                 samples, failures = _run(args, selected, stream)
                 if not failures:
@@ -149,6 +207,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except OSError:
         parser.exit(1, "Cannot save output. Use a new file in a writable local directory.\n")
+    if args.csv and failures:
+        # A later batch can fail after earlier rows have been generated.
+        samples = counts["csv_rows"]
     total = len(selected) * args.rounds
     if args.json:
         print(
@@ -168,7 +229,12 @@ def main(argv: list[str] | None = None) -> int:
     elif not args.emit:
         summary = f"{samples} samples generated ({total - len(failures)}/{total} runs)."
         if args.output:
-            hint = "Output not saved." if failures else "Saved JSONL including original data."
+            if failures:
+                hint = "Output not saved."
+            elif args.format == "csv":
+                hint = "Saved CSV with dirty values only."
+            else:
+                hint = "Saved JSONL including original data."
         elif local:
             hint = "Summary only. Use --output FILE to save samples from one local input."
         else:
@@ -176,6 +242,8 @@ def main(argv: list[str] | None = None) -> int:
         print(summary, hint)
         if counts:
             print("  ".join(f"{key}={value}" for key, value in counts.items()))
+        if counts["csv_skipped"]:
+            print("Some requested changes were skipped. Too few rows allowed the selected faults.")
     if not args.json:
         for failure in failures:
             print(

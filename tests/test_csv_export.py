@@ -1,15 +1,23 @@
 """End-to-end contracts for local samples. No network or external data required."""
 
 import base64
+import csv
+import hashlib
+import io
 import json
 import os
 import subprocess
 import sys
 import unittest
-from pathlib import Path
+from collections import Counter
+from contextlib import redirect_stderr
+from itertools import combinations
+from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from messy_data import cases, generate, run_case
+from messy_data import CSV_FAULTS, cases, generate, run_case, write_csv_export
+from messy_data.__main__ import _local_path, main
 
 
 class ExportTest(unittest.TestCase):
@@ -25,7 +33,7 @@ class ExportTest(unittest.TestCase):
             [sys.executable, "-B", "-m", "messy_data", *args],
             cwd=Path(__file__).resolve().parents[1],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
         )
         self.assertNotIn("PRIVATE_MARKER", result.stdout + result.stderr)
         self.assertEqual(result.returncode, status, result.stderr)
@@ -101,6 +109,128 @@ class ExportTest(unittest.TestCase):
                     self.assertEqual(data["dirty"] == data["clean"], rate == 0)
                 if not rate:
                     self.assertEqual([r["row"] for _, r in rows], list(range(1, len(rows) + 1)))
+
+    def test_explicit_all_replays_legacy_orders_byte_for_byte(self):
+        source = Path(__file__).resolve().parents[1] / "examples" / "orders.csv"
+        args = ["--csv", source, "--seed", "42", "--fault-percent", "50", "--json"]
+        stats = self.cli(*args, "--output", self.output)
+        self.assertEqual(
+            hashlib.sha256(self.output.read_bytes()).hexdigest(),
+            "aa10c6cad8daf012fcedc7c18ab5398187ad793bab175b955f94ae1d5424eed0",
+        )
+        for i, order in enumerate((CSV_FAULTS, reversed(CSV_FAULTS))):
+            explicit = self.root / f"explicit-{i}.jsonl"
+            self.assertEqual(self.cli(
+                *args, "--output", explicit, "--format", "jsonl", "--faults", ",".join(order)
+            ), stats)
+            self.assertEqual(explicit.read_bytes(), self.output.read_bytes())
+
+    def test_csv_only_dirty_values_and_one_header_across_rounds(self):
+        self.source = self.root / "PRIVATE_MARKER 订单.csv"
+        self.source.write_bytes((
+            '\ufeff编号,说明,数量\r\n'
+            '001,"测,试\r\n""行""",1.20\r\n'
+            '002,"x\ry\nz",2.00\r\n'
+        ).encode("utf-8"))
+        args = ["--csv", self.source, "--seed", "-7", "--rounds", "2", "--fault-percent", "100",
+                "--faults", "swapped", "--json"]
+        stats = self.cli(*args, "--output", self.output)
+        dirty = self.root / "仅扰动值.csv"
+        self.assertEqual(self.cli(*args, "--format", "csv", "--output", dirty), stats)
+        self.assertNotIn(b"\r\r\n", dirty.read_bytes())
+        self.assertTrue(dirty.read_bytes().startswith("编号,说明,数量\r\n".encode("utf-8")))
+        self.assertNotIn(b"\r", self.output.read_bytes())
+        with dirty.open(encoding="utf-8", newline="") as stream:
+            self.assertEqual(list(csv.DictReader(stream)), [r["data"]["dirty"] for r in self.records()])
+        self.assertEqual(len(self.records()), 4)
+        self.assertEqual({r["stage"] for r in self.records()}, {"swapped"})
+        if os.name == "posix":
+            self.assertEqual(dirty.stat().st_mode & 0o077, 0)
+
+    def test_each_subset_uses_only_feasible_rows_and_counts_shortfall(self):
+        self.source.write_bytes(b"a,b\r\n,\r\nx,x\r\nx,\r\nx,y\r\n")
+        for size in range(1, 4):
+            for faults in combinations(CSV_FAULTS, size):
+                feasible = 4 if "whitespace" in faults else 3 if "missing" in faults else 2
+                for percent in (0, 50, 75, 100):
+                    with self.subTest(faults=faults, percent=percent):
+                        counts = Counter()
+                        op = cases(csv_path=self.source, counts=counts,
+                                   faults=faults, fault_percent=percent)["inputs/csv"]
+                        rows = list(run_case("inputs/csv", op, 42))
+                        expected = min(feasible, percent // 25)
+                        self.assertEqual(counts["affected_rows"], expected)
+                        self.assertEqual(counts["csv_skipped"], percent // 25 - expected)
+                        self.assertEqual(counts["csv_clean"], 4 - expected)
+                        self.assertEqual(len(rows), 4)
+                        for stage, data in rows:
+                            self.assertIn(stage, ("clean", *faults))
+                            self.assertEqual(stage == "clean", data["dirty"] == data["clean"])
+
+    def test_impossible_swap_does_not_change_order_or_substitute_another_fault(self):
+        self.source.write_bytes(b'id\n001\n""\n003\n')
+        args = ["--csv", self.source, "--fault-percent", "100", "--faults", "swapped"]
+        message = self.cli(*args, "--format", "csv", "--output", self.output)
+        self.assertIn("csv_skipped=3", message)
+        self.assertIn("affected_rows=0", message)
+        self.assertEqual(self.output.read_bytes(), b'id\r\n001\r\n""\r\n003\r\n')
+
+    def test_all_blank_swaps_across_batches_keep_source_record_numbers(self):
+        self.source.write_bytes(b"a,b\r\n" + b",\r\n , \r\n\t,\t\r\n" * 35)
+        counts = Counter()
+        op = cases(csv_path=self.source, counts=counts, fault_percent=100,
+                   faults=("swapped",))["inputs/csv"]
+        rows = list(run_case("inputs/csv", op, seed=42))
+        self.assertEqual(counts, {"csv_rows": 105, "csv_clean": 105,
+                                  "affected_rows": 0, "csv_skipped": 105})
+        self.assertEqual([pair["row"] for _, pair in rows], list(range(1, 106)))
+        self.assertTrue(all(stage == "clean" and pair["dirty"] == pair["clean"]
+                            for stage, pair in rows))
+
+    def test_invalid_selections_and_formats_are_private_and_publish_nothing(self):
+        self.source.write_bytes(b"id,value\n1,PRIVATE_MARKER\n")
+        args = ["--csv", self.source, "--output", self.output]
+        for faults in ("", "missing,", ",swapped", "missing,missing", "PRIVATE_MARKER"):
+            self.cli(*args, "--faults", faults, status=2)
+            with self.assertRaises(ValueError):
+                cases(csv_path=self.source, faults=tuple(faults.split(",")))
+        with self.assertRaises(ValueError):
+            cases(csv_path=self.source, faults=())
+        self.cli(*args, "--format", "PRIVATE_MARKER", status=2)
+        self.cli("--csv", self.source, "--format", "jsonl", status=2)
+        self.cli("--epss", self.source, "--faults", "missing", status=2)
+        self.cli("--sbom", self.source, "--format", "csv", "--output", self.output, status=2)
+        with self.assertRaises(ValueError):
+            write_csv_export(io.StringIO(), (), seed=42, format="html")
+        self.assertEqual(list(self.root.iterdir()), [self.source])
+
+    def test_invalid_late_csv_and_racing_writer_do_not_publish(self):
+        self.source.write_bytes(b"a,b\n" + b"1,2\n" * 100 + b"PRIVATE_MARKER\n")
+        args = ["--csv", str(self.source), "--output", str(self.output), "--format", "csv"]
+        result = json.loads(self.cli(*args, "--json", status=1))
+        self.assertEqual((result["samples"], result["generated"]), (100, 0))
+        self.assertEqual(list(self.root.iterdir()), [self.source])
+        self.source.write_bytes(b"a,b\n1,2\n")
+        link = os.link
+
+        def racing_link(src, dst):
+            self.output.write_bytes(b"other")
+            link(src, dst)
+
+        with patch("os.link", racing_link), redirect_stderr(io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as error:
+                main(args)
+        self.assertEqual(error.exception.code, 1)
+        self.assertNotIn("PRIVATE_MARKER", stderr.getvalue())
+        self.assertEqual(self.output.read_bytes(), b"other")
+        self.assertCountEqual(self.root.iterdir(), [self.source, self.output])
+
+    def test_windows_path_checks_before_open(self):
+        for path in (r"C:\数据 演示\订单.csv", r"..\input.csv", "orders.csv"):
+            self.assertTrue(_local_path(PureWindowsPath(path)), path)
+        for path in (r"\\host\share\in.csv", "//host/share/in.csv", r"\\?\C:\out.csv",
+                     r"\\.\pipe\file", r"C:\data\NUL.txt", r"C:\a.csv:stream", "out. "):
+            self.assertFalse(_local_path(PureWindowsPath(path)), path)
 
     def test_invalid_controls_leave_no_partial_output(self):
         for raw in (b"", b"a\n", b"a, a\n1,2\n", b"a,\n1,2\n", b'a,b\n1,"unfinished',

@@ -16,6 +16,7 @@ from pathlib import Path
 from random import Random
 
 EPSS_CHUNK = 100
+CSV_FAULTS = ("whitespace", "missing", "swapped")
 
 
 def _require(condition: object, message: str) -> None:
@@ -23,17 +24,27 @@ def _require(condition: object, message: str) -> None:
         raise ValueError(message)
 
 
-def _damage_row(row: dict[str, str], rng: Random) -> str:
+def csv_faults(faults: tuple[str, ...]) -> tuple[str, ...]:
+    """Validate a selection and keep the original choice order for seeded replay."""
+    if not isinstance(faults, (list, tuple)) or not faults:
+        raise ValueError("Select one or more CSV faults")
+    selected = tuple(fault for fault in CSV_FAULTS if fault in faults)
+    _require(len(selected) == len(faults), "Unknown or duplicate CSV fault")
+    return selected
+
+
+def _damage_row(row: dict[str, str], rng: Random, faults: tuple[str, ...]) -> str:
     """Choose only faults that change the row, even for sparse or single-column data."""
     filled = [key for key, value in row.items() if value]
     key = rng.choice(filled or list(row))
-    different = [other for other, value in row.items() if value != row[key]]
-    choices = ["whitespace"]
-    if filled:
-        choices.append("missing")
-    if different:
-        choices.append("swapped")
-    fault = rng.choice(choices)
+    if "swapped" in faults:
+        original = row[key]
+        different = [other for other, value in row.items() if value != original]
+        if not different:
+            faults = tuple(name for name in faults if name != "swapped")
+    if not filled:
+        faults = tuple(name for name in faults if name != "missing")
+    fault = rng.choice(faults)
     if fault == "swapped":
         other = rng.choice(different)
         row[key], row[other] = row[other], row[key]
@@ -44,7 +55,22 @@ def _damage_row(row: dict[str, str], rng: Random) -> str:
     return fault
 
 
-def mix_csv(rng: Random, *, source: Path, counts: Counter[str], fault_percent: int):
+def _eligible(values: list[str], faults: tuple[str, ...]) -> bool:
+    # Without whitespace, a nonempty cell allows missing. Swapping also
+    # requires two distinct values (one of which may be an empty string).
+    if "missing" in faults:
+        return any(values)
+    return values.count(values[0]) != len(values)
+
+
+def mix_csv(
+    rng: Random,
+    *,
+    source: Path,
+    counts: Counter[str],
+    fault_percent: int,
+    faults: tuple[str, ...] = CSV_FAULTS,
+):
     """Pair each dirty row with its source. Record numbers exclude the header."""
     with source.open("r", encoding="utf-8-sig", newline="") as stream:
         reader = csv.reader(stream, strict=True)
@@ -58,15 +84,26 @@ def mix_csv(rng: Random, *, source: Path, counts: Counter[str], fault_percent: i
             _require(all(len(row) == len(fields) for _, row in batch), "Inconsistent CSV width")
             total += len(batch)
             affected = (len(batch) * fault_percent + 50) // 100
+            eligible = None
+            if affected and "whitespace" not in faults:
+                eligible = {n for n, row in batch if _eligible(row, faults)}
+                if len(eligible) < affected:
+                    counts["csv_skipped"] += affected - len(eligible)
+                    affected = len(eligible)
+            positions = set()
             if affected:
                 rng.shuffle(batch)
-            positions = set(rng.sample(range(len(batch)), affected))
+                if eligible is None:
+                    candidates = range(len(batch))
+                else:
+                    candidates = [i for i, (n, _) in enumerate(batch) if n in eligible]
+                positions = set(rng.sample(candidates, affected))
             for pos, (number, values) in enumerate(batch):
-                clean = dict(zip(fields, values, strict=True))
+                clean = dict(zip(fields, values))
                 dirty = clean.copy()
-                stage = _damage_row(dirty, rng) if pos in positions else "clean"
+                stage = _damage_row(dirty, rng, faults) if pos in positions else "clean"
                 counts["csv_rows"] += 1
-                counts["affected_rows"] += int(stage != "clean")
+                counts["affected_rows"] += stage != "clean"
                 counts[f"csv_{stage}"] += 1
                 yield stage, {"row": number, "dirty": dirty, "clean": clean}
         _require(total > 0, "No CSV records found")
