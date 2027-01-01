@@ -10,6 +10,7 @@ import sqlite3
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import closing
+from decimal import Decimal, InvalidOperation
 from itertools import dropwhile, islice
 from pathlib import Path
 from random import Random
@@ -20,6 +21,67 @@ EPSS_CHUNK = 100
 def _require(condition: object, message: str) -> None:
     if not condition:
         raise ValueError(message)
+
+
+def _damage_row(row: dict[str, str], rng: Random) -> str:
+    """Choose only faults that change the row, even for sparse or single-column data."""
+    filled = [key for key, value in row.items() if value]
+    key = rng.choice(filled or list(row))
+    different = [other for other, value in row.items() if value != row[key]]
+    choices = ["whitespace"]
+    if filled:
+        choices.append("missing")
+    if different:
+        choices.append("swapped")
+    fault = rng.choice(choices)
+    if fault == "swapped":
+        other = rng.choice(different)
+        row[key], row[other] = row[other], row[key]
+    elif fault == "missing":
+        row[key] = ""
+    else:
+        row[key] = f" {row[key]}\t"
+    return fault
+
+
+def mix_csv(rng: Random, *, source: Path, counts: Counter[str], fault_percent: int):
+    """Pair each dirty row with its source. Record numbers exclude the header."""
+    with source.open("r", encoding="utf-8-sig", newline="") as stream:
+        reader = csv.reader(stream, strict=True)
+        fields = next(reader, [])
+        names = {field.strip() for field in fields}
+        _require(bool(fields) and "" not in names and len(names) == len(fields), "Invalid CSV header")
+        rows = enumerate(reader, 1)
+        total = 0
+        # Full batches contribute exactly fault_percent rows. Only the tail needs rounding.
+        while batch := list(islice(rows, 100)):
+            _require(all(len(row) == len(fields) for _, row in batch), "Inconsistent CSV width")
+            total += len(batch)
+            affected = (len(batch) * fault_percent + 50) // 100
+            if affected:
+                rng.shuffle(batch)
+            positions = set(rng.sample(range(len(batch)), affected))
+            for pos, (number, values) in enumerate(batch):
+                clean = dict(zip(fields, values, strict=True))
+                dirty = clean.copy()
+                stage = _damage_row(dirty, rng) if pos in positions else "clean"
+                counts["csv_rows"] += 1
+                counts["affected_rows"] += int(stage != "clean")
+                counts[f"csv_{stage}"] += 1
+                yield stage, {"row": number, "dirty": dirty, "clean": clean}
+        _require(total > 0, "No CSV records found")
+
+
+def _probability(raw: object) -> float:
+    # Validate before float conversion can round an out-of-range score to 0 or 1.
+    try:
+        exact = Decimal(str(raw))
+    except InvalidOperation:
+        raise ValueError("Invalid EPSS probability") from None
+    _require(exact.is_finite() and 0 <= exact <= 1, "Expected an EPSS probability")
+    score = float(exact)
+    _require(Decimal(str(score)) == exact, "Lossy EPSS probability")
+    return score
 
 
 def _scores(source: Path | None, rng: Random) -> Iterator[tuple[str, float]]:
@@ -40,7 +102,7 @@ def _scores(source: Path | None, rng: Random) -> Iterator[tuple[str, float]]:
             db.execute("PRAGMA trusted_schema=OFF")
             db.execute("PRAGMA query_only=ON")
             for key, score in db.execute("SELECT id, probability FROM epss ORDER BY id"):
-                yield key, float(score)
+                yield key, _probability(score)
     else:
         reader = gzip.open if source.suffix.lower() == ".gz" else open
         with reader(source, "rt", encoding="utf-8-sig", newline="") as stream:
@@ -53,7 +115,7 @@ def _scores(source: Path | None, rng: Random) -> Iterator[tuple[str, float]]:
             rows.fieldnames = names
             for row in rows:
                 _require(None not in row and None not in row.values(), "Inconsistent EPSS column count")
-                yield row["cve"], float(row["epss"])
+                yield row["cve"], _probability(row["epss"])
 
 
 def _score_pages(source: Path | None, rng: Random) -> Iterator[dict[str, float]]:
@@ -64,17 +126,36 @@ def _score_pages(source: Path | None, rng: Random) -> Iterator[dict[str, float]]
             _require(
                 len(page) == len(clean)
                 and seen.isdisjoint(clean)
-                and all(
-                    (
-                        re.fullmatch("CVE-[0-9]{4}-[0-9]{4,}", key) and 0 <= score <= 1
-                        for key, score in clean.items()
-                    )
-                ),
+                and all(re.fullmatch("CVE-[0-9]{4}-[0-9]{4,}", key) for key in clean),
                 "Expected a clean EPSS snapshot with distinct IDs",
             )
             seen.update(clean)
             yield clean
     _require(seen, "No EPSS records found")
+
+
+def _checked_pages(
+    source: Path | None, reference: Path | None, rng: Random, counts: Counter[str]
+) -> Iterator[dict[str, float]]:
+    if reference is None:
+        yield from _score_pages(source, rng)
+        return
+
+    # With a reference, release only the exact pages that passed the full comparison.
+    pages = list(_score_pages(source, rng))
+    remaining = {key: score for page in pages for key, score in page.items()}
+    differences = Counter(changed_scores=0, unexpected_ids=0, missing_ids=0)
+    for page in _score_pages(reference, rng):
+        for key, trusted in page.items():
+            score = remaining.pop(key, None)
+            if score is None:
+                differences["missing_ids"] += 1
+            elif score != trusted:
+                differences["changed_scores"] += 1
+    differences["unexpected_ids"] = len(remaining)
+    counts.update(differences)
+    _require(not differences.total(), "Snapshot differs from reference")
+    yield from pages
 
 
 def mix_scores(
@@ -86,32 +167,17 @@ def mix_scores(
     reference: Path | None = None,
 ):
     """Produce a damaged page and a clean retry for each batch of scores."""
-    trusted: dict[str, float] = {}
-    if reference is not None:
-        with closing(_score_pages(reference, rng)) as pages:
-            for page in pages:
-                trusted.update(page)
-    differences: Counter[str] = Counter(changed_scores=0, unexpected_ids=0)
-    with closing(_score_pages(source, rng)) as pages:
+    with closing(_checked_pages(source, reference, rng, counts)) as pages:
         for clean in pages:
-            # Match the original control, before any deliberate faults. Neither order nor casing matters.
-            if reference is not None:
-                for key, score in clean.items():
-                    original = trusted.pop(key, None)
-                    if original is None:
-                        differences["unexpected_ids"] += 1
-                    elif original != score:
-                        differences["changed_scores"] += 1
-            expected = clean.copy()
             keys = list(clean)
             dirty: list[dict[str, object]] = [
                 {"cve": f" {key.lower()}\t", "epss": score} for key, score in clean.items()
             ]
-            # Sample distinct source rows so the requested rate describes affected IDs, not edit attempts.
+            # Sample distinct source IDs to keep the rate independent of edit attempts.
             affected = (len(keys) * fault_percent + 50) // 100
             for i, pos in enumerate(rng.sample(range(len(keys)), affected)):
                 key, row = keys[pos], dirty[pos]
-                previous = expected.pop(key)
+                previous = clean[key]
                 if i % 4 == 0:
                     dirty.append({"cve": key, "epss": 0.0 if previous else 1.0})
                 elif i % 4 == 1:
@@ -129,15 +195,11 @@ def mix_scores(
                 source_scores=len(clean),
                 affected_scores=affected,
                 mixed_rows=len(dirty),
-                retained_scores=len(expected),
+                retained_scores=len(clean) - affected,
                 retry_scores=len(clean),
             )
             yield "mixed", {"data": dirty}
             yield "retry", {"data": restored}
-    if reference is not None:
-        differences["missing_ids"] = len(trusted)
-        counts.update(differences)
-        _require(not differences.total(), "Snapshot differs from reference")
 
 
 def _unique(pairs):
@@ -154,12 +216,17 @@ def _invalid_number(_value):
 
 def mutate_document(raw: bytes, rng: Random):
     """Yield damaged copies of a JSON object. The caller keeps the original."""
-    control = json.loads(raw, object_pairs_hook=_unique, parse_constant=_invalid_number)
+    working = raw.decode("utf-16").encode() if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else raw
+    control = json.loads(
+        working.decode("utf-8-sig"), object_pairs_hook=_unique, parse_constant=_invalid_number
+    )
     _require(isinstance(control, dict), "Expected a JSON object")
-    suffix = rb'"test":{"name":"a","nam\u0065":"b"}}'
+    key = "test"
+    while key in control:
+        key += "_"
+    suffix = b'"' + key.encode() + rb'":{"name":"a","nam\u0065":"b"}}'
     if control:
         suffix = b"," + suffix
-    working = raw.decode("utf-16").encode() if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else raw
     trimmed = working.rstrip()
     _require(trimmed.endswith(b"}"), "Expected UTF-8 or UTF-16 with BOM")
     cut = rng.randrange(1, len(trimmed))

@@ -2,6 +2,7 @@
 
 from collections import Counter
 from collections.abc import Callable, Iterator
+from copy import deepcopy
 from functools import partial
 from pathlib import Path
 from random import Random
@@ -18,6 +19,7 @@ def cases(
     epss: Path | None = None,
     reference_epss: Path | None = None,
     sbom: Path | None = None,
+    csv_path: Path | None = None,
     counts: Counter[str] | None = None,
     fault_percent: int = 5,
 ) -> dict[str, Case]:
@@ -47,6 +49,10 @@ def cases(
             "sbom": partial(inputs.mix_document, source=sbom, counts=counts),
         },
     }
+    if csv_path is not None:
+        groups["inputs"]["csv"] = partial(
+            inputs.mix_csv, source=csv_path, counts=counts, fault_percent=fault_percent
+        )
     return {
         f"{group}/{name}": check for group, checks in groups.items() for name, check in checks.items()
     }
@@ -54,7 +60,11 @@ def cases(
 
 def run_case(name: str, operation: Case, seed: int) -> Iterator[tuple[str, object]]:
     """The seed for one case is independent of execution order."""
-    return operation(Random(f"{name}/{seed}"))
+    frames = operation(Random(f"{name}/{seed}"))
+    # Synthetic responses reuse nested objects. Consumers may edit each frame in place.
+    if name.startswith(("feeds/", "recovery/", "standards/")):
+        return ((stage, deepcopy(value)) for stage, value in frames)
+    return frames
 
 
 def generate(
