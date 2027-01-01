@@ -11,6 +11,7 @@ from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 
 from . import CSV_FAULTS, DEFAULT_SEED, cases, run_case, write_csv_export
+from .inputs import CSVInputError
 
 
 class _Parser(argparse.ArgumentParser):
@@ -40,6 +41,16 @@ def _new_output(path: Path) -> bool:
     return _local_path(path) and not os.path.lexists(path) and path.parent.is_dir()
 
 
+def _number(parser, raw, minimum, maximum, message):
+    try:
+        value = int(raw)
+    except ValueError:
+        parser.exit(2, message + "\n")
+    if value < minimum or (maximum is not None and value > maximum):
+        parser.exit(2, message + "\n")
+    return value
+
+
 def _emit(stream, name, seed, stage, value, *, ascii_only):
     record = {"case": name, "seed": seed, "stage": stage}
     if isinstance(value, bytes):
@@ -67,6 +78,9 @@ def _run(args, selected, stream):
                     samples += 1
             except BrokenPipeError:
                 raise
+            except CSVInputError as exc:
+                reason = exc.reason if args.json else str(exc)
+                failures.append({"case": name, "seed": seed, "reason": reason})
             except Exception as exc:
                 failures.append({"case": name, "seed": seed, "reason": type(exc).__name__})
     return samples, failures
@@ -82,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
         epilog=f"Download USGS data with {fetch_command} --output observations.csv",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="First deterministic seed")
-    parser.add_argument("--rounds", type=int, default=1, help="Number of consecutive seeds")
+    parser.add_argument("--rounds", default=1, help="Number of consecutive seeds")
     parser.add_argument("--case", help="One group or group/name from --list")
     parser.add_argument("--list", action="store_true", help="List stable replay names")
     parser.add_argument("--json", action="store_true", help="Write a summary to stdout")
@@ -95,7 +109,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--fault-percent",
-        type=int,
         default=5,
         help="Percent of CSV rows or EPSS IDs to damage (0 to 100, default 5)",
     )
@@ -147,10 +160,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.exit(2, "Use exactly one matching local input with --csv or --output.\n")
         args.case = f"inputs/{local[0]}"
 
-    if args.rounds < 1:
-        parser.error("--rounds must be positive")
-    if not 0 <= args.fault_percent <= 100:
-        parser.error("--fault-percent must be between 0 and 100")
+    args.rounds = _number(parser, args.rounds, 1, None, "Use a positive integer for --rounds.")
+    args.fault_percent = _number(
+        parser, args.fault_percent, 0, 100, "Use an integer from 0 to 100 for --fault-percent."
+    )
     counts: Counter[str] = Counter()
     try:
         selected = cases(
@@ -184,11 +197,14 @@ def main(argv: list[str] | None = None) -> int:
                 or not _local_path(path)
                 or not path.is_file()
             ):
-                parser.error("Invalid local file")
+                option = "--" + kind.replace("_", "-")
+                parser.exit(2, f"Choose an existing local file for {option}.\n")
         if args.reference_epss and args.reference_epss.samefile(args.epss):
             parser.error("Identical files")
         if args.output and not _new_output(args.output):
-            parser.exit(2, "Choose a new local output file. Existing files are never replaced.\n")
+            if _local_path(args.output) and os.path.lexists(args.output):
+                parser.exit(2, "The output path already exists. Choose a new filename for --output.\n")
+            parser.exit(2, "Choose an existing local folder for --output.\n")
     except (ValueError, OSError):
         parser.error("Cannot open file")
     try:
@@ -205,8 +221,10 @@ def main(argv: list[str] | None = None) -> int:
             samples, failures = _run(args, selected, sys.stdout if args.emit else None)
     except BrokenPipeError:
         return 1
+    except FileExistsError:
+        parser.exit(1, "The output path already exists. Choose a new filename for --output.\n")
     except OSError:
-        parser.exit(1, "Cannot save output. Use a new file in a writable local directory.\n")
+        parser.exit(1, "Cannot save output. Choose a writable folder that supports hard links.\n")
     if args.csv and failures:
         # A later batch can fail after earlier rows have been generated.
         samples = counts["csv_rows"]
@@ -226,6 +244,12 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
         )
+    elif args.csv and failures:
+        for message in dict.fromkeys(failure["reason"] for failure in failures):
+            print(message, file=sys.stderr)
+        if args.output:
+            print("No output file was saved.", file=sys.stderr)
+        return 1
     elif not args.emit:
         summary = f"{samples} samples generated ({total - len(failures)}/{total} runs)."
         if args.output:

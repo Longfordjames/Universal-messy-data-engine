@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from messy_data import CSV_FAULTS, cases, generate, run_case, write_csv_export
 from messy_data.__main__ import _local_path, main
+from messy_data.inputs import CSVInputError
 
 
 class ExportTest(unittest.TestCase):
@@ -278,6 +279,101 @@ class ExportTest(unittest.TestCase):
                 self.source.write_bytes(raw)
                 self.cli("--csv", self.source, "--output", self.output, status=1)
                 self.assertEqual(list(self.root.iterdir()), [self.source])
+
+    def test_csv_errors_locate_logical_records_without_revealing_input(self):
+        prefix = b'PRIVATE_MARKER,qty\r\n' + b'1,"two\r\nlines"\r\n' * 101
+        oversized = b"x" * (csv.field_size_limit() + 1)
+        for body, hint, reason in (
+            (b"", "CSV is empty", "ValueError"),
+            (b"\r\nPRIVATE_MARKER\r\n", "first row is blank", "ValueError"),
+            (b"PRIVATE_MARKER,qty\n", "only a header", "ValueError"),
+            (b"PRIVATE_MARKER, \n", "Column 2 has no name", "ValueError"),
+            (b"PRIVATE_MARKER,qty, PRIVATE_MARKER \n", "Columns 1 and 3", "ValueError"),
+            (prefix + b"PRIVATE_MARKER\r\n", "record 102 has 1 field instead of 2", "ValueError"),
+            (prefix + b"1,2,3\r\n", "record 102 has 3 fields instead of 2", "ValueError"),
+            (b'"PRIVATE_MARKER', "quotes in the header", "Error"),
+            (prefix + b'1,"PRIVATE_MARKER', "quotes in data record 102", "Error"),
+            (prefix + b'1,"text"more\n', "quotes in data record 102", "Error"),
+            (oversized + b"\n1\n", "field in the header exceeds", "Error"),
+            (prefix + b"2," + oversized, "field in data record 102 exceeds", "Error"),
+            (prefix + b"PRIVATE_MARKER,\xff\n", "UTF-8", "UnicodeDecodeError"),
+        ):
+            with self.subTest(hint=hint):
+                self.source.write_bytes(body)
+                op = cases(csv_path=self.source)["inputs/csv"]
+                with self.assertRaises(CSVInputError) as error:
+                    list(run_case("inputs/csv", op, 42))
+                self.assertEqual(error.exception.reason, reason)
+                message = str(error.exception)
+                self.assertIn(hint, message)
+                self.assertNotIn("PRIVATE_MARKER", message)
+                args = ["--csv", str(self.source), "--output", str(self.output), "--seed", "42"]
+                with redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(main(args), 1)
+                self.assertIn(message, stderr.getvalue())
+                self.assertNotIn("PRIVATE_MARKER", stderr.getvalue())
+                stats = json.loads(self.cli(*args, "--json", status=1))
+                self.assertEqual(stats["failures"], [
+                    {"case": "inputs/csv", "seed": 42, "reason": reason}
+                ])
+                self.assertEqual(list(self.root.iterdir()), [self.source])
+
+    def test_whitespace_respects_the_field_limit_and_stays_readable(self):
+        limit = csv.field_size_limit()
+        full = "é" * limit
+        self.source.write_bytes((
+            "description,notes\r\n"
+            f"{full},{full[:-1]}\r\n"
+            f"{full},{full[:-2]}\r\n"
+            f"{full},\r\n"
+        ).encode("utf-8"))
+        stats = json.loads(self.cli(
+            "--csv", self.source, "--fault-percent", "100", "--faults", "whitespace",
+            "--output", self.output, "--format", "csv", "--json",
+        ))
+        self.assertEqual(stats["counts"]["csv_skipped"], 1)
+        self.assertEqual(stats["counts"]["csv_whitespace"], 2)
+        with self.output.open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream, strict=True))
+        self.assertCountEqual([r["notes"] for r in rows], [full[:-1], f" {full[:-2]}\t", " \t"])
+        self.assertTrue(all(r["description"] == full for r in rows))
+        self.assertEqual(csv.field_size_limit(), limit)
+        self.source.write_bytes(("note\n" + full + "\n").encode("utf-8"))
+        for faults, stage in [(("whitespace", "missing"), "missing"),
+                              (("whitespace", "swapped"), "clean")]:
+            op = cases(csv_path=self.source, faults=faults, fault_percent=100)["inputs/csv"]
+            [(actual, pair)] = list(run_case("inputs/csv", op, 42))
+            self.assertEqual(actual, stage)
+            self.assertEqual(pair["dirty"]["note"], "" if stage == "missing" else full)
+
+    def test_option_errors_name_the_option_without_repeating_the_argument(self):
+        for option, bad in [("--rounds", "0"), ("--rounds", "PRIVATE_MARKER"),
+                            ("--fault-percent", "101"), ("--fault-percent", "PRIVATE_MARKER"),
+                            ("--csv", str(self.source))]:
+            with self.subTest(option=option), redirect_stderr(io.StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as error:
+                    main([option, bad])
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn(option, stderr.getvalue())
+                self.assertNotIn("PRIVATE_MARKER", stderr.getvalue())
+
+    def test_repeated_failure_reports_once_on_stderr_and_never_overwrites(self):
+        self.source.write_bytes(b"PRIVATE_MARKER,b\n1\n")
+        args = [sys.executable, "-B", "-m", "messy_data", "--csv", self.source,
+                "--rounds", "3", "--output", self.output]
+        root = Path(__file__).resolve().parents[1]
+        result = subprocess.run(args, cwd=root, capture_output=True, encoding="utf-8")
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertEqual(result.stderr.count("Data record 1"), 1)
+        self.assertIn("No output file was saved.", result.stderr)
+        self.assertNotIn("PRIVATE_MARKER", result.stderr)
+        self.assertFalse(self.output.exists())
+        self.output.write_bytes(b"existing")
+        result = subprocess.run(args, cwd=root, capture_output=True, encoding="utf-8")
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        self.assertIn("already exists", result.stderr)
+        self.assertNotIn("PRIVATE_MARKER", result.stderr)
+        self.assertEqual(self.output.read_bytes(), b"existing")
 
     def test_local_data_requires_explicit_file_and_single_input(self):
         self.source.write_text("a\nPRIVATE_MARKER\n")

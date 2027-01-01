@@ -19,6 +19,69 @@ EPSS_CHUNK = 100
 CSV_FAULTS = ("whitespace", "missing", "swapped")
 
 
+class CSVInputError(ValueError):
+    """A display-safe CSV error with the original CLI JSON failure classification."""
+
+    def __init__(self, message: str, reason: str = "ValueError"):
+        super().__init__(message)
+        self.reason = reason
+
+
+def _csv_rows(stream) -> Iterator[list[str]]:
+    # After the header, the number of completed records is the next data record
+    # number. reader.line_num would count newlines inside quoted fields.
+    completed = 0
+    expected = None
+    try:
+        for row in csv.reader(stream, strict=True):
+            if expected is None:
+                expected = len(row)
+            elif len(row) != expected:
+                unit = "field" if len(row) == 1 else "fields"
+                raise CSVInputError(
+                    f"Data record {completed} has {len(row)} {unit} instead of {expected}. "
+                    "Check the commas and quotes."
+                )
+            yield row
+            completed += 1
+    except UnicodeDecodeError:
+        # Text decoding can read ahead, so we can't reliably name a record here.
+        raise CSVInputError("Save the CSV as UTF-8 and try again.", "UnicodeDecodeError") from None
+    except csv.Error as exc:
+        where = f"data record {completed}" if completed else "the header"
+        if str(exc).startswith("field larger than field limit"):
+            message = (
+                f"A field in {where} exceeds the limit of {csv.field_size_limit()} characters. "
+                "Shorten the field and try again."
+            )
+        else:
+            message = (
+                f"Check the quotes in {where}. Close each quoted field and double any "
+                "quotes inside it."
+            )
+        raise CSVInputError(message, "Error") from None
+
+
+def _csv_header(reader: Iterator[list[str]]) -> list[str]:
+    fields = next(reader, None)
+    if fields is None:
+        raise CSVInputError("The CSV is empty. Add a header and at least one data record.")
+    if not fields:
+        raise CSVInputError("The first row is blank. Put the column names on the first row.")
+    seen = {}
+    for position, field in enumerate(fields, 1):
+        name = field.strip()
+        if not name:
+            raise CSVInputError(f"Column {position} has no name. Add a name in the header.")
+        if name in seen:
+            raise CSVInputError(
+                f"Columns {seen[name]} and {position} have the same name after trimming "
+                "whitespace. Give each column a unique name."
+            )
+        seen[name] = position
+    return fields
+
+
 def _require(condition: object, message: str) -> None:
     if not condition:
         raise ValueError(message)
@@ -33,10 +96,19 @@ def csv_faults(faults: tuple[str, ...]) -> tuple[str, ...]:
     return selected
 
 
-def _damage_row(row: dict[str, str], rng: Random, faults: tuple[str, ...]) -> str:
+def _damage_row(
+    row: dict[str, str], rng: Random, faults: tuple[str, ...], whitespace_limit: int
+) -> str:
     """Choose only faults that change the row, even for sparse or single-column data."""
     filled = [key for key, value in row.items() if value]
     key = rng.choice(filled or list(row))
+    # Keep the original random choices for ordinary rows. Leave room for the
+    # space and tab so the same reader can consume an exported CSV.
+    space_key = key
+    if len(row[key]) > whitespace_limit and "whitespace" in faults:
+        space_key = next((k for k, v in row.items() if len(v) <= whitespace_limit), None)
+        if space_key is None:
+            faults = tuple(name for name in faults if name != "whitespace")
     if "swapped" in faults:
         original = row[key]
         different = [other for other, value in row.items() if value != original]
@@ -51,16 +123,19 @@ def _damage_row(row: dict[str, str], rng: Random, faults: tuple[str, ...]) -> st
     elif fault == "missing":
         row[key] = ""
     else:
-        row[key] = f" {row[key]}\t"
+        row[space_key] = f" {row[space_key]}\t"
     return fault
 
 
-def _eligible(values: list[str], faults: tuple[str, ...]) -> bool:
-    # Without whitespace, a nonempty cell allows missing. Swapping also
-    # requires two distinct values (one of which may be an empty string).
-    if "missing" in faults:
-        return any(values)
-    return values.count(values[0]) != len(values)
+def _eligible(values: list[str], faults: tuple[str, ...], whitespace_limit: int) -> bool:
+    if "whitespace" in faults:
+        for value in values:
+            if len(value) <= whitespace_limit:
+                return True
+    return (
+        ("missing" in faults and any(values))
+        or ("swapped" in faults and values.count(values[0]) != len(values))
+    )
 
 
 def mix_csv(
@@ -73,40 +148,51 @@ def mix_csv(
 ):
     """Pair each dirty row with its source. Record numbers exclude the header."""
     with source.open("r", encoding="utf-8-sig", newline="") as stream:
-        reader = csv.reader(stream, strict=True)
-        fields = next(reader, [])
-        names = {field.strip() for field in fields}
-        _require(bool(fields) and "" not in names and len(names) == len(fields), "Invalid CSV header")
+        reader = _csv_rows(stream)
+        fields = _csv_header(reader)
         rows = enumerate(reader, 1)
+        whitespace_limit = csv.field_size_limit() - 2
+        # A nonempty row allows missing, and an empty row has room for whitespace.
+        whitespace = "whitespace" in faults
+        all_eligible = "missing" in faults and whitespace and whitespace_limit >= 0
         total = 0
         # Full batches contribute exactly fault_percent rows. Only the tail needs rounding.
         while batch := list(islice(rows, 100)):
-            _require(all(len(row) == len(fields) for _, row in batch), "Inconsistent CSV width")
             total += len(batch)
             affected = (len(batch) * fault_percent + 50) // 100
-            eligible = None
-            if affected and "whitespace" not in faults:
-                eligible = {n for n, row in batch if _eligible(row, faults)}
-                if len(eligible) < affected:
-                    counts["csv_skipped"] += affected - len(eligible)
-                    affected = len(eligible)
+            blocked = None
+            if affected and not all_eligible:
+                # A short first field already proves whitespace fits. Check the
+                # other fields only for rows that still need an eligible fault.
+                blocked = {
+                    n for n, row in batch
+                    if not (whitespace and len(row[0]) <= whitespace_limit)
+                    and not _eligible(row, faults, whitespace_limit)
+                }
+                available = len(batch) - len(blocked)
+                if available < affected:
+                    counts["csv_skipped"] += affected - available
+                    affected = available
             positions = set()
             if affected:
                 rng.shuffle(batch)
-                if eligible is None:
+                if not blocked:
                     candidates = range(len(batch))
                 else:
-                    candidates = [i for i, (n, _) in enumerate(batch) if n in eligible]
+                    candidates = [i for i, (n, _) in enumerate(batch) if n not in blocked]
                 positions = set(rng.sample(candidates, affected))
             for pos, (number, values) in enumerate(batch):
                 clean = dict(zip(fields, values))
                 dirty = clean.copy()
-                stage = _damage_row(dirty, rng, faults) if pos in positions else "clean"
+                stage = (
+                    _damage_row(dirty, rng, faults, whitespace_limit) if pos in positions else "clean"
+                )
                 counts["csv_rows"] += 1
                 counts["affected_rows"] += stage != "clean"
                 counts[f"csv_{stage}"] += 1
                 yield stage, {"row": number, "dirty": dirty, "clean": clean}
-        _require(total > 0, "No CSV records found")
+        if not total:
+            raise CSVInputError("The CSV has only a header. Add at least one data record.")
 
 
 def _probability(raw: object) -> float:

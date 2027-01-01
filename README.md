@@ -51,7 +51,7 @@ Use a comma-separated list such as `--faults missing,swapped`. Omitting the flag
 
 | Fault | Change | Eligible rows |
 |---|---|---|
-| `whitespace` | Add a leading space and a trailing tab to one field | Any row |
+| `whitespace` | Add a leading space and a trailing tab to one field | At least one field has room for two more characters |
 | `missing` | Clear one field | At least one nonempty value |
 | `swapped` | Exchange two fields | At least two different values |
 
@@ -59,7 +59,11 @@ Use a comma-separated list such as `--faults missing,swapped`. Omitting the flag
 
 If too few rows qualify, `affected_rows` counts actual changes and `csv_skipped` reports the shortfall. For instance, choosing only `swapped` for a one-column file leaves every row in place.
 
-CSV input must be comma-separated UTF-8, with an optional BOM. Column names must be nonempty and unique after trimming. Include at least one data row and keep the column count consistent. Values remain strings, preserving leading zeros and decimal places. Python's `csv.field_size_limit()` applies.
+Use a comma-separated UTF-8 file with an optional BOM. Give every column a name. The engine ignores surrounding whitespace when checking for blank or duplicate names. Include at least one data record and keep the field count consistent. Values stay strings, preserving leading zeros and decimal places.
+
+Python's `csv.field_size_limit()` sets the maximum length of each field, usually 131,072 characters. If adding whitespace would exceed the limit, the engine looks for another field in the same record. If none fits, only the other faults you selected can apply.
+
+CSV errors count columns from 1 and data records from the first record after the header. A quoted field can span several lines and still belong to one record. The CLI prints the problem and a suggested fix on standard error. With `--json`, check `failures` in the summary for the error type. A failed run leaves no partial export.
 
 ## Get an optional USGS snapshot
 
