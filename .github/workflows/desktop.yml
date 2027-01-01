@@ -1,0 +1,114 @@
+name: Desktop
+
+on:
+  push:
+    branches: [app/desktop]
+  workflow_dispatch:
+    inputs:
+      usgs:
+        description: Also check a live USGS snapshot (non-blocking)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Native ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            arch: x64
+            target: windows-x64
+          - os: macos-15  # Apple Silicon, not macos-15-intel
+            arch: arm64
+            target: macos-arm64
+          - os: ubuntu-22.04
+            arch: x64
+            target: linux-x64
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.arch }}
+
+      - name: Check native runner and Python
+        run: |
+          mkdir -p evidence
+          {
+            echo "### ${{ matrix.target }} · ${{ matrix.os }}"
+            echo "Commit $GITHUB_SHA · runner ${{ runner.os }} ${{ runner.arch }}"
+            python -B - <<'PY'
+          import platform, struct, sys
+          os_name = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}[platform.system()]
+          machine = platform.machine().lower()
+          arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64"}[machine]
+          print(platform.platform(), machine, "Python", platform.python_version(), struct.calcsize("P") * 8, "bit")
+          if (f"{os_name}-{arch}" != "${{ matrix.target }}" or sys.maxsize <= 2**32
+                  or "${{ runner.arch }}".lower() != "${{ matrix.arch }}"):
+              raise SystemExit("Wrong native platform")
+          PY
+          } | tee evidence/host.txt | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Run full unittest suite
+        run: |
+          python -B -m unittest discover -v 2>&1 | tee evidence/unittest.log
+          grep -E '^(Ran [1-9][0-9]* tests?|OK)' evidence/unittest.log | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check CLI baseline before desktop sources land
+        if: hashFiles('messy_data/app.py', 'packaging/build.py') == ''
+        run: |
+          echo "::warning::CLI baseline only. No desktop sources yet."
+          echo "**CLI baseline only. No desktop build or smoke test.**" | tee -a "$GITHUB_STEP_SUMMARY"
+          python -B -m messy_data --csv examples/orders.csv --seed 42 --fault-percent 50 --json | tee evidence/cli.json
+
+      - name: Build native GUI and CLI
+        id: build
+        if: hashFiles('messy_data/app.py', 'packaging/build.py') != ''
+        run: |
+          python -B -m pip install -r packaging/requirements.txt
+          python -B packaging/build.py --target ${{ matrix.target }} --output dist 2>&1 | tee evidence/build.log
+          cat dist/*.sha256 | tee evidence/checksums.txt | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify extracted binaries offline
+        if: steps.build.outcome == 'success'
+        run: |
+          python -B packaging/smoke.py dist 2>&1 | tee evidence/smoke.log | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check live USGS snapshot
+        if: inputs.usgs && steps.build.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          python -B packaging/smoke.py dist --usgs-only 2>&1 | tee evidence/usgs.log | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload verified binaries and SHA-256
+        if: steps.build.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MessyData-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload native test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-${{ matrix.target }}
+          path: evidence/
+          if-no-files-found: warn
