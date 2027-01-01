@@ -61,11 +61,11 @@ function options() {
   const faults = [...document.querySelectorAll("[name=fault]:checked")].map(el => el.value);
   let error = "";
   if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
-    error = "Enter a whole percentage from 0 to 100.";
+    error = "Enter a whole number from 0 to 100.";
   } else if (!faults.length) {
     error = "Select at least one fault type.";
   } else if (!/^-?\d+$/.test(raw) || !Number.isSafeInteger(seed)) {
-    error = "Enter a whole number between −9007199254740991 and 9007199254740991.";
+    error = "Use an integer from -9007199254740991 to 9007199254740991 for the seed.";
   }
   message("settingsError", error);
   return error ? null : new URLSearchParams({seed, percent, faults: faults.join(",")});
@@ -228,10 +228,13 @@ function summary() {
   for (const button of stageButtons) {
     const stage = button.dataset.stage;
     button.querySelector("strong").textContent = numeric.format(counts["csv_" + stage] || 0);
-    button.title = "Filter by " + stages[stage].toLowerCase();
+    button.title = {
+      clean: "Show unchanged rows", missing: "Show rows with missing values",
+      swapped: "Show rows with swapped values", whitespace: "Show rows with added whitespace",
+    }[stage];
   }
   const reason = preview.query.includes("missing")
-    ? "Clearing a field requires a value."
+    ? "There were too few rows with a value to clear."
     : "A swap needs two different values in the same row.";
   message("skipped", counts.csv_skipped
     ? "Skipped " + quantity(counts.csv_skipped, "row") + ". " + reason + " Try enabling Whitespace."
@@ -381,7 +384,7 @@ async function exportFile() {
   try {
     const response = await request("/api/export?" + preview.query + "&format=" + format, source.blob);
     save(await response.blob(), targetName());
-    notify(format.toUpperCase() + " export ready. " + quantity(preview.counts.csv_rows, "row") + ".");
+    notify("Exported " + quantity(preview.counts.csv_rows, "row") + " as " + format.toUpperCase() + ".");
   } catch (err) {
     dialog("Export failed", node("p", err.message));
   } finally {

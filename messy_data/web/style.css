@@ -40,7 +40,7 @@ button:disabled { color: var(--secondary); opacity: .58; cursor: default; }
 .skip { position: absolute; left: 15px; top: -100px; background: var(--paper); color: var(--ink); z-index: 6; }
 .skip:focus { top: 10px; padding: 10px; }
 .input {
-  display: flex; align-items: center; height: 34px; border: 1px solid #cdcec7; border-radius: 5px;
+  display: flex; align-items: center; height: 34px; border: 1px solid #878a80; border-radius: 5px;
   background: var(--paper); font: 14px var(--mono); box-shadow: 0 1px 1px #2221;
 }
 .input:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -193,7 +193,7 @@ td.edited, tbody tr:hover td.edited { background: var(--edit); }
 .blank { font-style: italic; color: var(--secondary); }
 .change { margin-inline: -7px; padding: 0 7px; min-height: 29px; }
 .change .icon { color: var(--accent); }
-.unchanged { color: #77796f; }
+.unchanged { color: #65675e; }
 footer { min-height: 54px; padding: 8px var(--pad); color: var(--secondary); font-size: 13px; flex-wrap: wrap; gap: 10px; }
 .legend { gap: 17px; }
 .legend b { font: 600 15px var(--mono); color: var(--ink); }
@@ -303,7 +303,7 @@ dialog pre { padding: 10px; background: var(--header); font: 14px/1.55 var(--mon
   .legend { gap: 12px; }
 }
 #scrollTools { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--secondary); }
-#scrollTools button { border: 1px solid #cdcec7; color: var(--ink); min-height: 31px; padding: 0 6px; }
+#scrollTools button { border: 1px solid #878a80; color: var(--ink); min-height: 31px; padding: 0 6px; }
 #scrollLeft svg { transform: rotate(180deg); }
 #visibleColumns { min-width: 54px; text-align: center; white-space: nowrap; }
 .more-right :is(th,td):last-child { border-left-color: #c1c2ba; }

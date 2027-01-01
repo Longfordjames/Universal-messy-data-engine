@@ -1,4 +1,4 @@
-"""Run the local CSV workbench with python -m messy_data.app."""
+"""Start the local CSV editor with python -m messy_data.app."""
 
 import argparse
 import csv
@@ -224,7 +224,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise RequestError(400, "Save the CSV as UTF-8 and try again.") from None
                 except (ValueError, csv.Error):
                     raise RequestError(
-                        400, "Use unique, nonempty column names and at least one data row. Every row must have the same number of fields."
+                        400, "Give each column a distinct name and include at least one row of data. "
+                        "Each row needs the same number of fields as the header."
                     ) from None
                 # Never send a partial result if a malformed record is found near EOF.
                 out.flush()
@@ -250,7 +251,9 @@ class Handler(BaseHTTPRequestHandler):
             ):
                 raise ValueError
         except Exception:
-            raise RequestError(502, "Could not fetch the USGS snapshot. Check your connection or open a local CSV.") from None
+            raise RequestError(
+                502, "Could not fetch the USGS snapshot. Check your connection or open a local CSV."
+            ) from None
         self._send(body, "text/csv", extra=extra)
 
     def do_POST(self):
@@ -292,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--no-browser", action="store_true", help="Do not open a browser")
     parser.add_argument("--port", type=int, default=0, help="Loopback port (default: automatic)")
-    parser.add_argument("--port-file", type=Path, help="Write the URL to a NEW local file")
+    parser.add_argument("--port-file", type=Path, help="Write the URL to a new local file")
     args = parser.parse_args(argv)
     if not 0 <= args.port <= 65535:
         parser.error("Port must be between 0 and 65535")
@@ -313,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
         pass
     except OSError:
         if sys.stderr is not None:
-            print("Cannot open local port or create URL file.", file=sys.stderr)
+            print("Could not open the local port or create the URL file.", file=sys.stderr)
         return 1
     return 0
 
