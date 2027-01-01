@@ -14,8 +14,8 @@ Linux x64      在解压目录打开终端，运行 ./MessyData
 误关时可从浏览器历史重新打开刚才的本机地址，再点击退出。
 
 命令行也可单独使用。在解压目录打开终端，输出文件请使用新文件名。
-网页复制的命令如以 python -m messy_data 开头，可将这段替换为 ./messy-data。
-Windows PowerShell 用 .\messy-data.exe 代替 ./messy-data。
+使用网页的「复制 CLI」可重现当前参数。Windows PowerShell 示例请将下列
+命令中的 ./messy-data 替换为 .\messy-data.exe。
 
 ./messy-data --csv examples/orders.csv --seed 42 --fault-percent 50 --format csv --output dirty.csv
 ./messy-data fetch --output observations.csv

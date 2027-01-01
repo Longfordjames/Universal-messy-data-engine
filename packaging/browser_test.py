@@ -14,16 +14,25 @@ def download(page, fmt, evidence, cli, example):
     if fmt == "jsonl":
         page.locator("#formats").click()
         page.locator('[data-format="jsonl"]').click()
+    arguments = ["--csv", example.relative_to(cli.parent).as_posix(), "--seed", "319",
+                 "--fault-percent", "80", "--faults", "missing", "--format", fmt,
+                 "--output", f"messy.{fmt}"]
+    launcher = r".\messy-data.exe" if os.name == "nt" else "./messy-data"
+    command = " ".join([launcher, *arguments])
+    page.locator("#copy").click()
+    expect(page.locator("#toast")).to_contain_text("已复制 " + fmt.upper())
+    if not page.evaluate("async expected => (await navigator.clipboard.readText()) === expected", command):
+        raise RuntimeError("Copied command does not match the native CLI")
+    print(f"Checked copied command: {command}", flush=True)
+
     with page.expect_download() as event:
         page.locator("#export").click()
     result = event.value
     actual = evidence / f"download.{fmt}"
     result.save_as(actual)
-    expected = cli.parent / f"reference.{fmt}"
-    subprocess.run(
-        [cli, "--csv", example, "--seed", "319", "--fault-percent", "80", "--faults", "missing",
-         "--format", fmt, "--output", expected], cwd=cli.parent, timeout=60, check=True,
-    )
+    expected = cli.parent / f"messy.{fmt}"
+    # Replay only the known test arguments, never execute clipboard data.
+    subprocess.run([cli, *arguments], cwd=cli.parent, timeout=60, check=True)
     if not result.suggested_filename.lower().endswith("." + fmt) or digest(actual) != digest(expected):
         raise RuntimeError(f"{fmt} download does not match the packaged CLI")
     if fmt == "jsonl":
@@ -88,6 +97,7 @@ def interact(url, evidence, cli, example):
         browser = driver.chromium.launch(**options)
         print(f"Browser {browser.version}, headless, 1440 x 1000", flush=True)
         page = browser.new_page(viewport={"width": 1440, "height": 1000}, locale="zh-CN")
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url.rstrip("/"))
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         try:

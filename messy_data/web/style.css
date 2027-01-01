@@ -52,7 +52,7 @@ h1 { padding-left: 19px; margin-left: 20px; font-size: 16px; font-weight: 600; b
 .topbar .plain { margin-left: 26px; font-size: 13px; color: #485670; }
 .topbar .plain:hover { color: var(--blue); }
 #quit:hover { color: #c23247; }
-.layout { display: grid; grid-template-columns: clamp(288px, 22vw, 332px) minmax(0, 1fr); gap: 22px; padding-block: 25px 30px; align-items: start; }
+.layout { display: grid; grid-template-columns: clamp(288px, 22vw, 332px) minmax(0, 1fr); gap: 22px; padding-block: 25px 20px; align-items: start; }
 aside { display: grid; gap: 18px; min-width: 0; }
 .card { background: white; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 2px 5px #23385b04, 0 1px 2px #23385b04; min-width: 0; }
 aside .card { padding: 20px 22px 22px; }
@@ -168,11 +168,11 @@ label[for=seed] span { color: var(--muted); font-size: 13px; font-weight: 400; m
 .search { padding: 0 10px; gap: 7px; width: 180px; min-width: 90px; height: 34px; font-size: 13px; }
 .search .icon { color: var(--muted); width: 16px; height: 16px; }
 .table-wrap {
-  max-height: max(435px, calc(100vh - 410px)); overflow: auto; isolation: isolate;
+  max-height: max(490px, calc(100vh - 410px)); overflow: auto; isolation: isolate;
   margin-inline: calc(-1 * var(--gutter)); border-block: 1px solid var(--line); scrollbar-color: #c7d0df transparent; scrollbar-width: thin;
 }
 table { width: 100%; border-spacing: 0; text-align: left; font-variant-numeric: tabular-nums; }
-th, td { padding: 0 15px; white-space: nowrap; height: 40px; font-weight: 400; border-top: 1px solid #e9edf3; }
+th, td { padding: 0 15px; white-space: nowrap; height: 38px; font-weight: 400; border-top: 1px solid #e9edf3; }
 th { position: sticky; top: 0; z-index: 2; background: #f7f9fc; border: none; color: #536078; font-size: 13px; font-weight: 600; box-shadow: inset 0 -1px var(--line); }
 th > span, td .value, td .before { display: block; width: fit-content; max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 th:first-child, td:first-child { padding-left: var(--gutter); color: var(--muted); }
@@ -184,9 +184,10 @@ td:first-child { font-size: 13px; }
 td.value-cell { cursor: pointer; }
 td.value-cell:hover, td.value-cell:focus-visible { background: #edf3ff; outline-offset: -3px; }
 .value { font-family: var(--mono); font-size: 14px; line-height: 21px; }
-.edited { padding-block: 6px; }
+.edited { padding-block: 5px; }
 .edited .value { color: var(--tone); background: var(--tint); font-weight: 600; padding: 0 6px; border-radius: 4px; margin-left: -6px; }
-.before { color: #707e95; font: 12px/17px var(--mono); text-decoration: line-through; margin-top: 2px; }
+.before { color: #647189; font: 12px/17px var(--mono); margin-top: 2px; }
+.before::before { content: "原 "; }
 .badge { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; color: var(--tone); background: var(--tint); padding: 3px 8px; border-radius: 6px; font-size: 12px; }
 .badge .icon { width: 14px; height: 14px; stroke-width: 2; }
 .badge.clean { color: #78859a; background: transparent; }
@@ -238,6 +239,26 @@ dialog::backdrop { background: #10234055; }
   .tools { flex-wrap: wrap; gap: 8px; padding-block: 10px; min-height: 60px; }
   .tabs .plain[aria-pressed=true]::after { bottom: -10px; }
   .table-wrap { max-height: max(490px, calc(100vh - 385px)); }
+}
+@media (min-width: 881px) and (max-height: 865px) {
+  .topbar-inner { height: 58px; }
+  .layout { padding-block: 16px; }
+  aside { gap: 14px; }
+  aside .card { padding-block: 16px; }
+  .drop { min-height: 93px; gap: 2px; margin-block: 11px 10px; }
+  form { padding-top: 12px; }
+  fieldset { margin-block: 13px 14px; }
+  .fault { min-height: 37px; }
+  .seed-box { margin-top: 6px; height: 36px; }
+  #generate { margin-top: 16px; min-height: 40px; }
+  .preview { padding-top: 16px; }
+  .summary { margin-top: 14px; padding-block: 9px; }
+  .tools { min-height: 54px; }
+  .table-wrap { max-height: max(441px, calc(100vh - 340px)); }
+  th, td { height: 34px; }
+  .edited { padding-block: 3px; }
+  .before { line-height: 16px; }
+  .footer { min-height: 39px; padding-block: 6px; }
 }
 @media (max-width: 880px) {
   .layout { display: flex; flex-direction: column; align-items: stretch; gap: 14px; }

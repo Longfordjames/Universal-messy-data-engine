@@ -72,6 +72,7 @@ function options() {
 }
 
 function controls() {
+  if (!$("workspace")) return;
   const params = options();
   const stale = preview && (!params || params.toString() !== preview.query);
   const disabled = !!busy || !!remote;
@@ -94,6 +95,7 @@ function controls() {
 }
 
 function expand(open) {
+  if (!$("workspace")) return;
   $("settingsForm").hidden = !open;
   $("reset").hidden = !open;
   $("collapse").setAttribute("aria-expanded", String(open));
@@ -364,15 +366,20 @@ async function copyCLI() {
   const safe = /^[a-zA-Z0-9_][a-zA-Z0-9._-]*\.csv$/i.test(source.name)
     && !/^(con|prn|aux|nul|com\d|lpt\d)\./i.test(source.name);
   const input = source.kind === "example" ? "examples/orders.csv" : safe ? source.name : "input.csv";
+  const launcher = preview.launcher === "windows" ? ".\\messy-data.exe"
+    : preview.launcher === "posix" ? "./messy-data" : "python -m messy_data";
   const command = [
-    "python -m messy_data --csv", input, "--seed", params.get("seed"),
+    launcher, "--csv", input, "--seed", params.get("seed"),
     "--fault-percent", params.get("percent"), "--faults", params.get("faults"),
     "--format", format, "--output", targetName(),
   ].join(" ");
-  let hint = "请在输入文件所在目录执行，输出文件名需未被占用。";
-  if (source.kind === "example") hint = "请在项目根目录执行。";
-  if (source.kind === "usgs") hint = "请先将原始快照保存为 observations.csv。";
-  if (!safe) hint = "文件名已替换为安全占位符，请先将输入文件另存为 input.csv。";
+  const folder = preview.launcher === "python" ? "项目根目录" : "解压后的可执行文件目录";
+  const shell = preview.launcher === "windows" ? "PowerShell" : "终端";
+  let hint = "请在" + folder + "打开" + shell + "执行。";
+  if (source.kind !== "example") {
+    const action = source.kind === "usgs" ? "保存原始快照" : safe ? "复制输入文件" : "将文件另存为 input.csv";
+    hint += "请先" + action + "到该目录，或调整输入路径。";
+  }
   try {
     await navigator.clipboard.writeText(command);
     notify("已复制 " + format.toUpperCase() + " 命令。" + hint);

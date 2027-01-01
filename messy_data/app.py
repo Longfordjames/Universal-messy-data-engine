@@ -10,12 +10,14 @@ import webbrowser
 from collections import Counter
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
+from socketserver import TCPServer
 from tempfile import NamedTemporaryFile, TemporaryDirectory, TemporaryFile
 from threading import Lock, Thread
 from urllib.parse import parse_qsl
 
 from . import CSV_FAULTS, cases, csv_record, run_case, write_csv_export
+from .__main__ import _new_output
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -72,6 +74,12 @@ def _bounded(frames, stream, limit):
             raise RequestError(413, "生成结果过大，请缩短列名或拆分 CSV。")
 
 
+def _launcher():
+    if not getattr(sys, "frozen", False):
+        return "python"
+    return "windows" if sys.platform == "win32" else "posix"
+
+
 def _generate(source, stream, seed, percent, faults, fmt):
     counts = Counter()
     operation = cases(
@@ -82,7 +90,7 @@ def _generate(source, stream, seed, percent, faults, fmt):
             limited = _bounded(frames, stream, 1024 * 1024 * 1024)
             write_csv_export(stream, limited, seed=seed, format=fmt)
             return
-        stream.write('{"rows":[')
+        stream.write('{"launcher":' + json.dumps(_launcher()) + ',"rows":[')
         for i, (stage, data) in enumerate(_bounded(frames, stream, 64 * 1024 * 1024)):
             if i >= PREVIEW_ROWS:
                 continue  # Consume the rest to validate the whole file and finish counts.
@@ -96,6 +104,11 @@ class AppServer(ThreadingHTTPServer):
     # Wait for in-flight requests to clean up their private files before exiting.
     daemon_threads = False
     allow_reuse_address = False
+
+    def server_bind(self):
+        # HTTPServer.server_bind performs a reverse lookup, which can block offline.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
 
     def __init__(self, port=0):
         self.generating = Lock()
@@ -279,12 +292,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not 0 <= args.port <= 65535:
         parser.error("Port must be between 0 and 65535")
-    if args.port_file and PureWindowsPath(args.port_file).drive.startswith("\\\\"):
-        parser.error("Use a new local port file")
     try:
         with AppServer(args.port) as server:
             url = server.origin + "/"
             if args.port_file:
+                if not _new_output(args.port_file):
+                    parser.error("Use a new local port file")
                 with args.port_file.open("x", encoding="ascii", newline="\n") as output:
                     output.write(url + "\n")
             if sys.stdout is not None:

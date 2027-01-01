@@ -202,6 +202,13 @@ class WorkbenchTest(unittest.TestCase):
 
 
 class StartupTest(unittest.TestCase):
+    def test_bind_without_reverse_lookup(self):
+        with patch("socket.getfqdn", side_effect=AssertionError("Unexpected DNS lookup")):
+            with app.AppServer() as server:
+                self.assertEqual(server.server_name, "127.0.0.1")
+                self.assertEqual(server.server_port, server.server_address[1])
+                self.assertEqual(server.origin, f"http://127.0.0.1:{server.server_port}")
+
     def test_url_file_no_console_and_shutdown(self):
         for no_console in (False, True):
             with self.subTest(no_console=no_console), TemporaryDirectory() as directory:
