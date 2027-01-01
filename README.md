@@ -2,46 +2,60 @@
 
 ![Messy Data. Catch the bugs clean CSVs hide. Add errors to a CSV and keep the original rows. An orange strip of punched tape slips out of line between two white strips.](docs/media/github-card.png)
 
-Messy Data adds missing values, field swaps or extra whitespace to a copy of your CSV so you can test your importer. The desktop app and CLI run offline. Use the same CSV, seed and settings to repeat a test after a fix.
+Messy Data adds repeatable errors to a copy of your CSV. Use the changed rows to test an importer or pair them with the originals to train a data cleaner.
 
-## Download and run Messy Data
+[Download the desktop app](https://github.com/Longfordjames/Universal-messy-data-engine/actions/runs/53115806952) · [Try the ten-order sample ZIP](https://github.com/Longfordjames/Universal-messy-data-engine/raw/refs/heads/main/docs/media/orders.zip)
 
-Sign in to GitHub and [open the desktop build](https://github.com/Longfordjames/Universal-messy-data-engine/actions/runs/53112720647). Under **Artifacts**, download the package for Windows x64, macOS (Apple silicon) or Linux x64. If the downloads have expired, check [other native builds](https://github.com/Longfordjames/Universal-messy-data-engine/actions?query=branch%3Aapp%2Fdesktop).
+## Make training pairs in three steps
 
-Extract the package and [launch the app](https://github.com/Longfordjames/Universal-messy-data-engine/blob/app/desktop/docs/desktop.md). Choose **Open CSV**, select the errors to add and click **Generate preview**. Use **Export CSV** to save the test file or choose **JSONL** from the arrow beside it to keep both versions of each row.
+### 1. Choose a CSV
 
-## Test your importer with ten sample orders
+Use [ten sample orders](examples/orders.csv) or a comma-separated UTF-8 file with a header. Split your data before generating training pairs. Keep records for the same customer or event together to avoid overlap between training and validation sets.
 
-[Download the sample ZIP](https://github.com/Longfordjames/Universal-messy-data-engine/raw/refs/heads/main/docs/media/orders.zip) to try the files without installing anything. Unzip it and run `orders-dirty.csv` through your importer. Five orders differ from `orders.csv`. Two have extra whitespace, two have a missing value and one has two fields swapped.
+### 2. Generate the pairs
 
-For order `00103`, Messy Data swapped the quantity and ship date. The matching record in `orders.jsonl` labels the change `swapped`.
-
-| Field | Original | Generated |
-| --- | --- | --- |
-| Qty | `8` | `2026-06-12` |
-| Ship date | `2026-06-12` | `8` |
-
-Each line in `orders.jsonl` corresponds to a data row in `orders-dirty.csv`, in the same order. Compare your repairs with `data.clean` and use `stage` to see which errors your code missed. The field `data.row` points back to the source record in `orders.csv`. To train a model, use `data.dirty` as input and `data.clean` as the target.
-
-## Reproduce the swap from source
-
-To run from source, use Python 3.10 or newer and the [`app/desktop` branch](https://github.com/Longfordjames/Universal-messy-data-engine/tree/app/desktop).
+The engine and CLI run on Python 3.10 or newer with only the standard library. Run this command from the repository root on `main`.
 
 ```bash
-git clone --branch app/desktop https://github.com/Longfordjames/Universal-messy-data-engine.git
-cd Universal-messy-data-engine
-python -B -m messy_data.app
-```
-
-The app opens the sample orders with seed `42` and **Rows to change** set to 50%. Choose **Quit** to stop the local server, then run the CLI in the same folder. Pick new output names if these files already exist.
-
-```bash
-python -B -m messy_data --csv examples/orders.csv --seed 42 --fault-percent 50 --format csv --output orders-dirty.csv
 python -B -m messy_data --csv examples/orders.csv --seed 42 --fault-percent 50 --format jsonl --output orders.jsonl
 ```
 
-The app processes UTF-8 CSV files up to 10 MiB on your computer. Keep sensitive exports private, especially JSONL, which includes the originals. The app goes online only when you choose **USGS snapshot** to fetch the [public earthquake feed](https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.csv).
+Five orders change. Two gain extra whitespace, two lose a value and one has two fields swapped. To repeat the run, keep the same input and settings and choose a new output filename.
 
-The [original CLI](messy_data/__main__.py) remains on `main`. Run `python -B -m messy_data --list` there to see its built-in cases. [Compare the architecture before and after the desktop app](https://github.com/Longfordjames/Universal-messy-data-engine/blob/app/desktop/docs/architecture.md).
+### 3. Check a repair
 
-Have a real import failure to reproduce? [Open an issue](https://github.com/Longfordjames/Universal-messy-data-engine/issues/new) with the smallest redacted example that triggers it and the result you expected.
+Each line in `orders.jsonl` contains one pair. Give your cleaner `data.dirty` as input and compare its output with `data.clean`. The `stage` label tells you what changed. For order `00103`, it reads `swapped`.
+
+| Field | Input | Target |
+| --- | --- | --- |
+| Qty | `2026-06-12` | `8` |
+| Ship date | `8` | `2026-06-12` |
+
+Keep the JSONL private if the source contains sensitive data. It includes all the original values.
+
+To test an importer, export the same run as CSV. Its data rows match the JSONL lines in order. The field `data.row` points to the source record, counting from 1 after the header.
+
+```bash
+python -B -m messy_data --csv examples/orders.csv --seed 42 --fault-percent 50 --format csv --output orders-dirty.csv
+```
+
+## Run the desktop app
+
+Sign in to GitHub and [open the desktop build](https://github.com/Longfordjames/Universal-messy-data-engine/actions/runs/53115806952). Under **Artifacts**, download the package for Windows x64, macOS (Apple silicon) or Linux x64.
+
+Extract the package and [launch the app](https://github.com/Longfordjames/Universal-messy-data-engine/blob/app/desktop/docs/desktop.md). Choose **Open CSV**, select the errors and click **Generate preview**. To save training pairs, choose **JSONL** from the arrow beside **Export CSV**, then export. Choose **Quit** to stop the server.
+
+[Desktop source and reference](https://github.com/Longfordjames/Universal-messy-data-engine/tree/app/desktop) · [Compare the original and desktop architectures](https://github.com/Longfordjames/Universal-messy-data-engine/blob/app/desktop/docs/architecture.md)
+
+## Try real earthquake records
+
+From the repository root, download the [USGS earthquake feed for the past 24 hours](https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.csv) and generate pairs offline.
+
+```bash
+python -B -m messy_data.fetch --output observations.csv
+python -B -m messy_data --csv observations.csv --seed 42 --fault-percent 50 --faults missing,swapped --format jsonl --output observations.jsonl
+```
+
+Only the download needs internet access. Keep `observations.csv` for replay. Its source URL, UTC retrieval time and SHA-256 checksum are in `observations.csv.json`. A `clean` label means the engine left the record as supplied, including any empty fields.
+
+Run `python -B -m messy_data --list` to see built-in cases or `python -B -m messy_data --help` for CLI options.
