@@ -37,6 +37,10 @@
   <main id="workspace">
     <div id="feedback">
       <p id="sourceError" class="error" role="alert" hidden></p>
+      <p id="previousSource" class="error" hidden>
+        The preview still shows the previous file.
+        <button id="resume" aria-describedby="sourceError">Use previous file</button>
+      </p>
       <div id="snapshot" hidden>
         <span>USGS earthquake data</span>
         <button id="save"><svg class="icon"><use href="/icons.svg#download"/></svg>Save original</button>
@@ -173,6 +177,7 @@
     <p>The editor processes your CSV on this computer. Click USGS snapshot to download the past 24 hours of earthquake data. Save the original if you want to use it again offline.</p>
     <h3>Review changes</h3>
     <p>The editor applies your target rate to each batch of 100 rows and shuffles the batch if any rows are selected. The Row column shows the original position, starting at 1 after the header.</p>
+    <p>The editor skips rows when none of the selected faults can apply. Whitespace needs room for two extra characters in a field.</p>
     <p>The counts cover the whole file. Search and filters apply to the first 100 results. Select a fault in Row breakdown to filter by type. Click a change to inspect all edits in that row.</p>
     <h3>Keyboard shortcuts</h3>
     <p>Press <kbd>/</kbd> to search. Use arrow keys in the table and <kbd>Enter</kbd> to inspect a value. Press <kbd>Ctrl</kbd> or <kbd>⌘</kbd> with <kbd>Enter</kbd> to generate a preview.</p>

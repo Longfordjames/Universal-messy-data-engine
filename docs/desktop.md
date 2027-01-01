@@ -18,7 +18,7 @@ Only run builds from a source you trust. These builds have no publisher signatur
 
 ## Verify and open the app
 
-Open a terminal in the folder containing the archive and checksum. Compare the SHA-256 with the build summary. Stop if the checksums differ.
+Open a terminal in the folder containing the archive and checksum. Compare the SHA-256 with the build summary. Stop if the checksums differ. If you have no default browser, verify and extract the archive, then use the [manual start](#start-without-a-default-browser).
 
 ### Windows x64
 
@@ -39,18 +39,33 @@ shasum -a 256 -c MessyData-macos-arm64.zip.sha256 && ditto -x -k MessyData-macos
 
 ### Linux x64
 
-On a graphical desktop with a default browser, verify the archive and start the app from the terminal.
+The Linux x64 build requires glibc 2.35 or newer. Check your version with `getconf GNU_LIBC_VERSION`.
 
 ```bash
 sha256sum -c MessyData-linux-x64.tar.gz.sha256 &&
   tar -xzf MessyData-linux-x64.tar.gz &&
-  cd MessyData-linux-x64 &&
-  ./MessyData
+  cd MessyData-linux-x64
 ```
+
+Run `./MessyData` to open the app in your default browser.
+
+## Start without a default browser
+
+If the terminal already shows a local address, open it on this computer. You don't need a second launch. If the app is running but you can't see the address, stop it first with Ctrl+C in the foreground terminal, Task Manager on Windows or Activity Monitor on macOS.
+
+From the extracted folder containing `examples`, run one command. Use a new filename in a writable folder if `messy-url.txt` already exists or you can't write there.
+
+| Platform | Command |
+|---|---|
+| Windows PowerShell | `.\MessyData.exe --no-browser --port-file messy-url.txt` |
+| macOS | `./MessyData.app/Contents/MacOS/MessyData --no-browser --port-file messy-url.txt` |
+| Linux | `./MessyData --no-browser --port-file messy-url.txt` |
+
+Open the file and paste the full `http://127.0.0.1:…/` address into a browser on the same computer. Choose **Quit** and confirm to stop the server.
 
 ## Check a run against the CLI
 
-The app picks a free port on `127.0.0.1` and opens the page in your default browser. Five of the ten sample orders should have changes.
+Five of the ten sample orders should have changes. For CLI exports and snapshots, choose a new filename in a writable local folder on a filesystem that supports hard links.
 
 1. Set **Rows to change** to 80% and **Random seed** to 319. Leave only **Missing values** enabled.
 2. Select **Generate preview**, then **Changed only**. You should see eight orders.

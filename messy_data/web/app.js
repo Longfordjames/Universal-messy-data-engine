@@ -76,9 +76,11 @@ function controls() {
   const params = options();
   const stale = preview && (!params || params.toString() !== preview.query);
   const disabled = !!busy || !!remote;
-  $("stale").hidden = !stale;
-  $("copy").disabled = $("export").disabled = $("formats").disabled = disabled || !preview || !!stale;
-  $("generate").disabled = disabled || !params || !source;
+  const paused = !$("previousSource").hidden;
+  $("resume").disabled = disabled;
+  $("stale").hidden = paused || !stale;
+  $("copy").disabled = $("export").disabled = $("formats").disabled = disabled || paused || !preview || !!stale;
+  $("generate").disabled = disabled || paused || !params || !source;
   $("generate").querySelector("span").textContent = busy === "preview" ? "Generating…" : "Generate preview";
   $("export").querySelector("span").textContent = busy === "export" ? "Exporting…" : "Export " + format.toUpperCase();
   $("example").disabled = $("drop").disabled = !!busy || !params;
@@ -148,7 +150,6 @@ async function generate(candidate) {
     if (candidate.kind === "example" && !candidate.blob) {
       candidate.blob = await (await request("/example.csv")).blob();
     }
-    if (!candidate.blob.size) throw new Error("The file is empty. Open a CSV with a header and at least one row.");
     if (candidate.blob.size > maxInput) throw new Error("Open a CSV no larger than 10 MiB.");
     const query = params.toString();
     const response = await request("/api/preview?" + query, candidate.blob);
@@ -157,6 +158,7 @@ async function generate(candidate) {
     // Commit only after validation, keeping the last usable dataset on failure.
     source = candidate;
     preview = {...result, query};
+    $("previousSource").hidden = true;
     $("demo").hidden = source.kind !== "example";
     $("filename").textContent = visible(source.name);
     $("filename").title = visible(source.name);
@@ -167,7 +169,8 @@ async function generate(candidate) {
     if (smallScreen.matches) expand(false);
     if (candidate.replay) notify("Preview updated.");
   } catch (err) {
-    message("sourceError", err.message);
+    if (candidate.kind === "file" && !candidate.replay) rejectUpload(err.message);
+    else message("sourceError", err.message);
     if (!preview) message("initial", "Open a CSV to start a preview.");
   } finally {
     busy = "";
@@ -202,11 +205,31 @@ async function fetchSnapshot() {
   }
 }
 
+function rejectUpload(text) {
+  stopRemote();
+  message("toast", "");
+  message("sourceError", text);
+  // Never let a failed replacement silently export the previous dataset.
+  $("previousSource").hidden = !preview;
+  controls();
+  $("sourceError").scrollIntoView({block: "nearest"});
+}
+
+$("resume").onclick = () => {
+  $("previousSource").hidden = true;
+  message("sourceError", "");
+  controls();
+  $("grid").focus();
+};
+
 function loadFiles(files) {
   if ($("workspace").hidden || busy || !files.length) return;
   if (files.length !== 1 || !/\.csv$/i.test(files[0].name)) {
-    message("sourceError", "Choose one .csv file at a time.");
-    return;
+    return rejectUpload("Choose one .csv file at a time.");
+  }
+  if (!options()) {
+    expand(true);
+    return rejectUpload("Check the fault settings, then open the CSV again.");
   }
   generate({kind: "file", name: files[0].name, blob: files[0]});
 }
@@ -233,11 +256,14 @@ function summary() {
       swapped: "Show rows with swapped values", whitespace: "Show rows with added whitespace",
     }[stage];
   }
-  const reason = preview.query.includes("missing")
-    ? "There were too few rows with a value to clear."
-    : "A swap needs two different values in the same row.";
+  let reason = "A swap needs two different values in the same row.";
+  if (preview.query.includes("whitespace")) {
+    reason = "Adding a space and a tab would exceed the CSV field limit.";
+  } else if (preview.query.includes("missing")) {
+    reason = "There were no values to clear.";
+  }
   message("skipped", counts.csv_skipped
-    ? "Skipped " + quantity(counts.csv_skipped, "row") + ". " + reason + " Try enabling Whitespace."
+    ? "Skipped " + quantity(counts.csv_skipped, "row") + ". " + reason
     : "");
 }
 
@@ -559,15 +585,16 @@ function updateScroll() {
   const right = grid.scrollLeft < extra - 1;
   grid.classList.toggle("more-left", left);
   grid.classList.toggle("more-right", right);
-  if (extra < 2) return;
+  if (extra < 2 || !preview) return;
   $("scrollLeft").disabled = !left;
   $("scrollRight").disabled = !right;
   const cells = [...$("columns").querySelectorAll("th")];
   const start = cells.shift().getBoundingClientRect().right;
   const end = cells.pop().getBoundingClientRect().left;
   const inView = cells.map(c => c.getBoundingClientRect()).map(rect => rect.right > start + 1 && rect.left < end - 1);
-  const a = inView.indexOf(true) + 1, b = inView.lastIndexOf(true) + 1;
-  $("visibleColumns").textContent = (a === b ? a : a + "–" + b) + " of " + cells.length;
+  const a = columnOffset + inView.indexOf(true) + 1;
+  const b = columnOffset + inView.lastIndexOf(true) + 1;
+  $("visibleColumns").textContent = (a === b ? a : a + "–" + b) + " of " + preview.headers.length;
 }
 
 function shiftColumns(forward) {
@@ -593,7 +620,9 @@ function focusCell(td) {
 
 grid.onkeydown = event => {
   if (event.target.tagName === "BUTTON") return;
-  if (event.key === "Enter" && event.target.matches("td")) {
+  if (event.key === "Enter" && event.target.matches("td") && !event.ctrlKey && !event.metaKey) {
+    // Otherwise the same Enter press activates the dialog's focused Close button.
+    event.preventDefault();
     event.target.click();
     return;
   }

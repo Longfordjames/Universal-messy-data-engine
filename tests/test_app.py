@@ -178,6 +178,48 @@ class WorkbenchTest(unittest.TestCase):
         self.assertEqual(result["counts"]["affected_rows"], 0)
         self.assertEqual({r["stage"] for r in result["rows"]}, {"clean"})
 
+    def test_csv_diagnostics_are_safe_and_count_records_not_lines(self):
+        limit = csv.field_size_limit()
+        for raw, diagnostic in (
+            (b"", "The CSV is empty."),
+            (b"\nPRIVATE_MARKER\n", "The first row is blank."),
+            (b"id,PRIVATE_MARKER\n", "only a header"),
+            (b"PRIVATE_MARKER, ,qty\n1,2,3", "Column 2 has no name."),
+            (b"PRIVATE_MARKER,x, PRIVATE_MARKER\n1,2,3", "Columns 1 and 3 have the same name"),
+            (b'id,note\n1,"two\nlines"\nPRIVATE_MARKER\n', "Data record 2 has 1 field instead of 2."),
+            (b"id,note\n" + b"1,x\n" * 100 + b"PRIVATE_MARKER,2,3", "Data record 101 has 3 fields"),
+            (b'id,note\n1,"PRIVATE_MARKER', "Check the quotes in data record 1."),
+            (b"id,note\n1,PRIVATE_MARKER\xff", "UTF-8"),
+            (b"id\n" + b"x" * (limit + 1), f"data record 1 exceeds the limit of {limit}"),
+        ):
+            for endpoint in ("/api/preview" + OPTIONS, "/api/export" + OPTIONS + "&format=csv",
+                             "/api/export" + OPTIONS + "&format=jsonl"):
+                with self.subTest(diagnostic=diagnostic, endpoint=endpoint):
+                    payload, headers = self.request(endpoint, raw, status=400)
+                    self.assertIsNone(headers.get("Content-Disposition"))
+                    self.assertEqual(set(json.loads(payload)), {"error"})
+                    self.assertIn(diagnostic, json.loads(payload)["error"])
+        # The same server must still accept the next valid file.
+        preview = json.loads(self.request("/api/preview" + OPTIONS, EXAMPLE)[0])
+        self.assertEqual(preview["counts"]["csv_rows"], 10)
+
+    def test_unknown_errors_keep_paths_and_values_private(self):
+        for error in (csv.Error, ValueError):
+            with self.subTest(error=error), patch.object(
+                app, "_generate", side_effect=error("/private/PRIVATE_MARKER.csv")
+            ):
+                self.request("/api/preview" + OPTIONS, EXAMPLE, status=400)
+
+    def test_whitespace_stays_within_the_csv_field_limit(self):
+        data = b"Notes\n" + b"x" * csv.field_size_limit() + b"\nshort\n"
+        query = "?seed=9&percent=100&faults=whitespace"
+        preview = json.loads(self.request("/api/preview" + query, data)[0])
+        self.assertEqual(preview["counts"]["csv_skipped"], 1)
+        self.assertEqual(preview["counts"]["affected_rows"], 1)
+        result, _ = self.request("/api/export" + query + "&format=csv", data)
+        rows = list(csv.DictReader(io.StringIO(result.decode(), newline="")))
+        self.assertEqual(rows, [r["data"]["dirty"] for r in preview["rows"]])
+
     def test_private_temporary_files_and_no_partial_results(self):
         with TemporaryDirectory() as directory, patch("tempfile.tempdir", directory):
             original = app.cases

@@ -10,6 +10,7 @@ Open the app
 Windows x64          Double-click MessyData.exe.
 Mac (Apple silicon)  Double-click MessyData.app.
 Linux x64            Run ./MessyData in a terminal in the extracted folder.
+                     Requires glibc 2.35 or newer.
 
 Your browser opens a local page with ten sample orders. Try the demo or
 choose Open CSV to load your own UTF-8 file with a header (up to 10 MiB).
@@ -26,11 +27,35 @@ To stop the local server, choose Quit, then Quit Messy Data. Closing the
 tab leaves the server running. If you closed the tab by mistake, reopen
 it from your browser history and quit the app there.
 
+Start without a default browser
+-------------------------------
+If the terminal shows a local address, open it on this computer. You don't
+need a second launch. If the app is running without a visible address, stop
+it first with Ctrl+C in the foreground terminal, Task Manager on Windows
+or Activity Monitor on macOS.
+
+Run one command from the extracted folder containing examples. Use a new
+filename in a writable folder if messy-url.txt exists or you can't write there.
+
+Windows PowerShell
+.\MessyData.exe --no-browser --port-file messy-url.txt
+
+macOS
+./MessyData.app/Contents/MacOS/MessyData --no-browser --port-file messy-url.txt
+
+Linux
+./MessyData --no-browser --port-file messy-url.txt
+
+Open the file and paste the full local address into a browser on the same
+computer. Choose Quit and confirm to stop the server.
+
 Use the command line
 --------------------
 To repeat a run, choose Copy CLI in the app and paste the command into a
 terminal in the extracted folder. If you opened your own file, put a copy
-in that folder or change the input path. Use a new output filename each time.
+in that folder or change the input path. For exports and snapshots, choose
+a new filename in a writable local folder on a filesystem that supports
+hard links.
 
 In Windows PowerShell, replace ./messy-data in these examples with .\messy-data.exe.
 

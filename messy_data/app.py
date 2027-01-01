@@ -18,6 +18,7 @@ from urllib.parse import parse_qsl
 
 from . import CSV_FAULTS, cases, csv_record, run_case, write_csv_export
 from .__main__ import _new_output
+from .inputs import CSVInputError
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -201,8 +202,6 @@ class Handler(BaseHTTPRequestHandler):
             kinds = self.headers.get_all("Content-Type", [])
             if len(kinds) != 1 or kinds[0].lower() != "application/octet-stream":
                 raise RequestError(415, "Send the raw CSV as application/octet-stream.")
-            if not size:
-                raise RequestError(400, "The CSV file is empty.")
         return size
 
     def _csv(self, size, options):
@@ -220,13 +219,11 @@ class Handler(BaseHTTPRequestHandler):
             with TemporaryFile(mode="w+", encoding="utf-8", newline="", dir=directory) as out:
                 try:
                     _generate(Path(source.name), out, *options)
-                except UnicodeDecodeError:
-                    raise RequestError(400, "Save the CSV as UTF-8 and try again.") from None
+                except CSVInputError as exc:
+                    # Only the input reader's diagnostics are safe to show verbatim.
+                    raise RequestError(400, str(exc)) from None
                 except (ValueError, csv.Error):
-                    raise RequestError(
-                        400, "Give each column a distinct name and include at least one row of data. "
-                        "Each row needs the same number of fields as the header."
-                    ) from None
+                    raise RequestError(400, "Could not process this CSV. Check the file and try again.") from None
                 # Never send a partial result if a malformed record is found near EOF.
                 out.flush()
                 length = out.buffer.tell()
