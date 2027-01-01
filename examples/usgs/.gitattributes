@@ -1,0 +1,4 @@
+# Keep the public snapshot and replay inputs byte-identical on all platforms.
+observations.csv -text
+observations.csv.json -text
+event.geojson -text
